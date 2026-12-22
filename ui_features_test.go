@@ -336,8 +336,8 @@ func TestWebAssetsIncludeScrollBottomButton(t *testing.T) {
 		want []string
 	}{
 		{"/", []string{`id="scrollBottomBtn"`, `class="messages-shell"`, "回到底部"}},
-		{"/app.js", []string{"updateScrollBottomBtn", "jumpToBottom", "scrollBottomBtn", "scrollHeight"}},
-		{"/style.css", []string{".messages-shell", ".scroll-bottom-btn"}},
+		{"/app.js", []string{"updateScrollBottomBtn", "jumpToBottom", "scrollBottomBtn", "scrollHeight", "hasNewContent", "SCROLL_BOTTOM_THRESHOLD", "End / Ctrl+End"}},
+		{"/style.css", []string{".messages-shell", ".scroll-bottom-btn", ".scroll-bottom-btn.has-new"}},
 	}
 	for _, c := range checks {
 		resp, err := http.Get(ts.URL + c.path)

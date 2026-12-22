@@ -37,6 +37,7 @@
     abort: null,
     live: null,
     pendingConfirm: null,
+    hasNewContent: false,
     runs: new Map(),
     draftRun: null,
     currentRun: null,
@@ -55,6 +56,7 @@
   const MAX_ATTACHMENT_IMAGE_BYTES = 8 * 1024 * 1024;
   const MAX_ATTACHMENT_TEXT_BYTES = 1024 * 1024;
   const MAX_ATTACHMENT_TOTAL_BYTES = 20 * 1024 * 1024;
+  const SCROLL_BOTTOM_THRESHOLD = 80;
   const ATTACHMENT_MIME_BY_EXT = {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
     txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', log: 'text/plain',
@@ -651,13 +653,20 @@
     const el = $('messages');
     if (!btn || !el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const show = distance > 120 && el.scrollHeight > el.clientHeight + 80;
+    if (distance <= SCROLL_BOTTOM_THRESHOLD) state.hasNewContent = false;
+    const show = distance > SCROLL_BOTTOM_THRESHOLD && el.scrollHeight > el.clientHeight + 80;
     btn.hidden = !show;
+    const hasNew = show && state.hasNewContent;
+    btn.classList.toggle('has-new', hasNew);
+    const label = hasNew ? '有新内容，回到底部' : '回到底部';
+    btn.title = label + ' (End / Ctrl+End)';
+    btn.setAttribute('aria-label', label);
   }
 
   function jumpToBottom() {
     const el = $('messages');
     if (!el) return;
+    state.hasNewContent = false;
     const prev = el.style.scrollBehavior;
     try {
       el.style.scrollBehavior = 'auto';
@@ -671,8 +680,15 @@
   function scrollToBottom(force) {
     const el = $('messages');
     if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
-    if (force || near) el.scrollTop = el.scrollHeight;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distance <= SCROLL_BOTTOM_THRESHOLD;
+    if (force || near) {
+      el.scrollTop = el.scrollHeight;
+      state.hasNewContent = false;
+    } else if (el.scrollHeight > el.clientHeight + 80) {
+      // 用户正在上翻阅读历史，新内容到达时不抢滚动位置，只在箭头上提示
+      state.hasNewContent = true;
+    }
     updateScrollBottomBtn();
   }
 
@@ -1047,7 +1063,9 @@
     const container = $('messages');
     container.innerHTML = '';
     if (!state.messages.length) {
+      state.hasNewContent = false;
       container.appendChild(buildEmptyState());
+      updateScrollBottomBtn();
       return;
     }
     const toolResults = {};
@@ -3273,6 +3291,21 @@
       } else {
         closeSidebarMobile();
       }
+    });
+
+    // End / Ctrl+End（焦点不在输入框时）快速回到底部
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'End' || e.altKey) return;
+      const target = e.target;
+      const tag = target && target.tagName ? String(target.tagName).toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) return;
+      if ($('settingsModal') && !$('settingsModal').hidden) return;
+      if ($('confirmModal') && !$('confirmModal').hidden) return;
+      if ($('actionConfirmModal') && !$('actionConfirmModal').hidden) return;
+      const el = $('messages');
+      if (!el || el.scrollHeight <= el.clientHeight + 80) return;
+      e.preventDefault();
+      jumpToBottom();
     });
 
     // 代码块复制（事件委托）

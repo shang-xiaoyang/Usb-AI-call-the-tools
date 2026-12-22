@@ -455,7 +455,7 @@ python3 dev/mockllm.py --port 18080
 - **回答中排队与立即引导**：回答或任务执行过程中输入框仍可继续发送——按 Enter 或点击“排队”会把新问题按顺序加入当前会话的排队气泡（虚线“排队中”提示，可单独取消），当前回答结束后自动依次发送；按 Ctrl+Enter 或点击“立即引导”会强制中断当前回答/工具执行，并把引导消息优先于已有排队消息立即发送。切换到其他会话时排队消息仍在原会话后台继续执行；“停止”会中止当前任务并清空该会话的排队消息。
 - **数据目录快捷打开**：侧边栏底部数据目录区域支持右键“打开数据目录 / 报告目录 / U 盘根目录”，调用系统文件管理器打开对应目录（需要图形桌面）。
 - **工具调用轮数**：默认 0 表示不限制，模型可以持续调用工具直到完成任务或用户点击“停止”；高级设置中仍可填写正数上限（1–10000）。
-- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件（按钮、拖拽、Ctrl+V 粘贴）；回答中排队消息与立即引导；消息区向上翻动时右下角“回到底部”箭头按钮；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等）；保存/读取路径提示。
+- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件（按钮、拖拽、Ctrl+V 粘贴）；回答中排队消息与立即引导；消息区向上翻动时右下角“回到底部”箭头按钮（上翻阅读期间有新输出时显示新内容提示点，支持 End / Ctrl+End 快捷键，触控目标 44px）；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等）；保存/读取路径提示。
 - **渲染兼容与性能**：启动时自动选择渲染模式——Wayland 会话 + 可用的 `/dev/dri/renderD*` GPU 节点 + WebKitGTK ≥ 2.42 时使用 Wayland 原生后端 + 硬件加速（性能模式），避免高分屏缩放时软件渲染/XWayland 卡顿；旧版 WebKitGTK 4.0/2.38 或 X11 环境使用 X11 + 软件渲染兼容模式，并自动关闭径向渐变、阴影、过渡与动画（`reduce-effects`）以规避闪烁/白块并降低 CPU 占用。可用环境变量 `USB_AI_AGENT_RENDER_MODE=auto|performance|compatible`、`USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0` 强制覆盖，启动日志会输出实际渲染模式。
 - **Linux 界面缩放适配**：自动读取系统界面缩放（支持 UKUI/Kylin 的 XSETTINGS 浮点缩放与 kylin-wlcom 输出缩放，覆盖 100% / 125% / 150% / 175% / 200% 等；兼容 GNOME/MATE 缩放设置、Xft DPI 与 GDK_SCALE）；当 GTK/WebKit 设备缩放与系统分数缩放不一致时，通过 WebView 页面缩放与窗口逻辑尺寸补偿，让文字、图标、边距、侧边栏与整体布局一起按系统比例缩放且不重复放大；系统缩放或字体设置变化时实时刷新；可用环境变量 `USB_AI_AGENT_UI_SCALE=auto|1.25|150%` 强制覆盖，启动日志会输出系统缩放、GTK 设备缩放与页面缩放。
 - **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口，并刷新 `hicolor/icon-theme.cache`（无更新工具时删除旧缓存让图标主题重新扫描），同时为 GTK 窗口设置 `icon-name` 与 `icon-from-file`，避免 Wayland/UKUI/GNOME 任务栏或窗口标题栏左上角因匹配不到 desktop 文件/旧图标缓存而显示 Python 图标。
@@ -532,7 +532,7 @@ dist/
 
 ## Debian / 麒麟平台打包
 
-仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-11`（见 `debian/changelog`）：
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-12`（见 `debian/changelog`）：
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
@@ -560,6 +560,7 @@ dpkg-buildpackage -S -us -uc
 - `0.1.5-9` 新增回答/任务执行中继续发送：Enter 或“排队”将追问按顺序加入当前会话排队气泡（虚线“排队中”、可取消），当前回答结束后自动依次发送，切换会话后仍在后台继续执行；Ctrl+Enter 或“立即引导”会强制中断当前回答/工具执行并优先发送引导消息，随后继续处理剩余排队消息；“停止”会中止当前任务并清空排队消息。当前 `prebuilt/` 仍为平台 0.1.5-7 / 0.1.5-8 产物，0.1.5-9 需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-10` 桌面窗口适配 Linux 系统界面缩放（读取 UKUI/Kylin XSETTINGS 浮点缩放与 kylin-wlcom 输出缩放，覆盖 125/150/175/200% 等，兼容 GNOME/MATE、Xft DPI 与 GDK_SCALE；通过 WebView 页面缩放与窗口逻辑尺寸补偿分数缩放，文字、图标、边距与整体布局同步缩放且不重复放大，系统设置变更实时生效）；支持 Ctrl+V 直接粘贴剪贴板图片（截图/复制图片）和文件管理器复制的本地文件（支持多个文件），浏览器模式同步增强粘贴图片/文件；`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9/0.1.5-10 需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-11` 消息区向上翻动上下文时显示右下角悬浮向下箭头按钮，点击可快速回到底部最新消息；仍在底部时自动隐藏。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9/0.1.5-10/0.1.5-11 均需在平台重新编译 `.deb` 后更新二进制。
+- `0.1.5-12` 完善消息滚动交互：用户上翻阅读历史期间流式输出/新消息到达时，回到底部箭头显示脉冲“新内容”提示点且不强行抢滚动；统一自动跟随与按钮显示阈值，回到阈值内自动清除提示；支持焦点不在输入框时按 `End` / `Ctrl+End` 快速回到底部，补充键盘焦点样式与移动端 44px 触控尺寸。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-12 均需在平台重新编译 `.deb` 后更新二进制。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -590,7 +591,7 @@ dpkg-buildpackage -S -us -uc
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
 | `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（amd64/arm64/loong64/sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
-| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-11` |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-12` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |
