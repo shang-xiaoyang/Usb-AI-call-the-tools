@@ -168,6 +168,10 @@ def default_bin():
         arch = "arm64"
     elif machine in ("x86_64", "amd64"):
         arch = "amd64"
+    elif machine in ("loongarch64", "loong64"):
+        arch = "loong64"
+    elif machine in ("sw_64", "sw64", "sunway"):
+        arch = "sw64"
     else:
         arch = machine
     return os.path.join(SCRIPT_DIR, "bin", "usb-ai-agent-linux-" + arch)

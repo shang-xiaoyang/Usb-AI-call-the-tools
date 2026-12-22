@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 交叉编译 Linux amd64 / arm64 便携版：
+# 交叉编译 Linux amd64 / arm64 / loong64 便携版（sw64 可由 prebuilt/ 提供产物）：
 #   1. 输出到项目根目录 bin/（让源码目录里的 ./launch.sh 可以直接运行）
 #   2. 同步到 dist/usb-ai-agent/ 并打 tar.gz（复制到 U 盘用）
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 GO_BIN="${GO:-go}"
-VERSION="$(cat VERSION 2>/dev/null || echo 0.1.2)"
+VERSION="$(cat VERSION 2>/dev/null || echo 0.1.3)"
 OUT="dist/usb-ai-agent"
 
 rm -rf "$OUT"
@@ -24,6 +24,18 @@ build() {
 
 build amd64 usb-ai-agent-linux-amd64
 build arm64 usb-ai-agent-linux-arm64
+build loong64 usb-ai-agent-linux-loong64
+
+# 申威 sw_64：Go 官方工具链尚未支持该架构，若提供预编译产物则一并打包。
+# 可放到 prebuilt/usb-ai-agent-linux-sw64，或通过环境变量 SW64_BIN 指定路径。
+SW64_BIN="${SW64_BIN:-prebuilt/usb-ai-agent-linux-sw64}"
+if [ -f "$SW64_BIN" ]; then
+  echo "==> 打包预编译申威产物: $SW64_BIN"
+  cp "$SW64_BIN" "bin/usb-ai-agent-linux-sw64"
+  cp "$SW64_BIN" "$OUT/bin/usb-ai-agent-linux-sw64"
+else
+  echo "==> 未找到申威预编译产物（$SW64_BIN），本次发行包暂不包含 sw64 二进制"
+fi
 
 cp launch.sh README.md desktop_app.py "$OUT/"
 rm -rf "$OUT/app"

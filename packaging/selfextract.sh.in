@@ -46,11 +46,19 @@ case "$(uname -s)" in
   *) echo "当前仅提供 Linux 版本（检测到: $(uname -s)）" >&2; exit 1 ;;
 esac
 
+case "$(uname -m)" in
+  x86_64|amd64) CUR_ARCH="amd64" ;;
+  aarch64|arm64) CUR_ARCH="arm64" ;;
+  loongarch64|loong64) CUR_ARCH="loong64" ;;
+  sw_64|sw64|sunway) CUR_ARCH="sw64" ;;
+  *) echo "当前暂不支持该 CPU 架构: $(uname -m)（支持 amd64 / arm64 / loong64 / sw64）" >&2; exit 1 ;;
+esac
+
 ROOT="$DIR/.usb-ai-agent"
 STAMP="$ROOT/.version"
 
 need_extract=0
-if [ ! -x "$ROOT/launch.sh" ] || [ ! -x "$ROOT/bin/usb-ai-agent-linux-amd64" ] || [ ! -x "$ROOT/bin/usb-ai-agent-linux-arm64" ]; then
+if [ ! -x "$ROOT/launch.sh" ] || [ ! -x "$ROOT/bin/usb-ai-agent-linux-$CUR_ARCH" ]; then
   need_extract=1
 fi
 if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP" 2>/dev/null || true)" != "$EMBED_VERSION" ]; then

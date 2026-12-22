@@ -38,7 +38,9 @@ esac
 case "$(uname -m)" in
   x86_64|amd64) ARCH="amd64" ;;
   aarch64|arm64) ARCH="arm64" ;;
-  *) echo "不支持的 CPU 架构: $(uname -m)（仅提供 amd64 / arm64）" >&2; exit 1 ;;
+  loongarch64|loong64) ARCH="loong64" ;;
+  sw_64|sw64|sunway) ARCH="sw64" ;;
+  *) echo "不支持的 CPU 架构: $(uname -m)（支持 amd64 / arm64 / loong64 / sw64）" >&2; exit 1 ;;
 esac
 
 MODE="app"

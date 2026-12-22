@@ -2,14 +2,14 @@
 
 一款可以放进 U 盘的 Linux 现场排查工具：插到有问题但能联网（或可访问内网模型/本机 Ollama）的 Linux 机器上，运行一个脚本弹出一个**独立桌面应用窗口**（不需要浏览器，窗口内嵌完整对话界面），接入任意兼容的大模型 API，让 AI 读取系统信息、分析日志、检查服务与网络并执行诊断命令；会话、诊断报告和审计日志自动保存回 U 盘。
 
-- **U 盘只需放一个文件**：`dist/usb-ai-agent.sh`（约 5.8MB）是自解压单文件启动器，内置 **Linux amd64 + arm64** 两套程序和桌面窗口脚本，**同一份脚本可在两种架构上直接运行**。
+- **U 盘只需放一个文件**：`dist/usb-ai-agent.sh`（约 8.5MB）是自解压单文件启动器，内置 **Linux amd64 + arm64 + loong64（龙芯）** 程序和桌面窗口脚本，**同一份脚本可在这些架构上直接运行**；申威 sw64 支持见下文说明。
 - **默认独立桌面窗口**：GTK 3 + WebKit2 嵌入现有网页界面，默认 800×600、可自由缩放；支持深色 / 浅色主题一键切换；字体与字号跟随系统 GTK 设置。
 - **三种使用方式**：桌面应用窗口（默认，`-app`）、终端 CLI（`-cli`）、浏览器网页（`-web`）；桌面窗口不可用时自动回退到浏览器模式。
 - **多种模型与协议**：内置 DeepSeek、智谱 GLM、Kimi、通义千问、OpenAI GPT、xAI Grok、Anthropic Claude、Ollama 预设，支持 OpenAI 兼容（`/chat/completions`）与 Anthropic Messages（`/v1/messages`）两种格式，均可自定义 Base URL / 模型 / 中转网关。
 - **四种权限模式**：只读诊断 / 询问模式 / 自主模式 / 完全访问；危险操作交互确认，灾难性命令任何模式下强制拦截，所有工具调用写入审计日志。
 - **上下文落在 U 盘**：配置、会话 JSONL、Markdown 诊断报告、审计日志都写在程序目录（单文件版为脚本旁的 `.usb-ai-agent/`），支持断电/拔盘后恢复最近记录。
 
-当前版本：`v0.1.2`
+当前版本：`v0.1.3`
 
 ## 目录
 
@@ -43,7 +43,7 @@
 | 会话与上下文 | 每会话一个 JSONL、追加写入 + fsync、历史会话列表与恢复、上下文预算裁剪、中断工具调用占位修复 |
 | 报告与审计 | 通过 `write_report` 生成 Markdown 报告到 `data/reports/`；工具执行写入 `data/audit.log` |
 | 界面 | 深色/浅色主题、跟随系统字体与字号、响应式布局、工具调用卡片、思考过程折叠、代码块复制、确认弹窗 |
-| 便携发布 | 单文件自解压启动器（内置 amd64/arm64 静态二进制、桌面脚本与 WebKit2 typelib）；目录版；tar.gz 压缩包 |
+| 便携发布 | 单文件自解压启动器（内置 amd64/arm64/loong64 静态二进制、桌面脚本与 WebKit2 typelib）；目录版；tar.gz 压缩包 |
 | 自测能力 | Go 单元测试 + 端到端测试；`dev/mockllm.py` 本地 Mock 模型服务 |
 
 ---
@@ -52,22 +52,37 @@
 
 ### 1. 单文件脚本是否全架构共用？
 
-**结论：单文件脚本 `usb-ai-agent.sh` 本身是架构无关的 shell 脚本，内置 `linux/amd64`（x86_64）与 `linux/arm64`（aarch64）两套二进制，同一份文件可在两种架构的 Linux 机器上直接运行；但它不是“支持所有 CPU 架构”，也不支持 Windows / macOS。**
+**结论：单文件脚本 `usb-ai-agent.sh` 本身是架构无关的 shell 脚本，内置 `linux/amd64`（x86_64）、`linux/arm64`（aarch64）、`linux/loong64`（loongarch64）三套二进制，同一份文件可在这些架构的 Linux 机器上直接运行；申威 `sw_64` 需要单独提供编译工具链/预编译产物（见下文）。不支持 Windows / macOS。**
 
 | 平台 / 架构 | 是否支持 | 说明 |
 |---|---|---|
 | Linux x86_64（amd64） | ✅ | `launch.sh` / 单文件启动器自动选择 `usb-ai-agent-linux-amd64` |
 | Linux aarch64（arm64） | ✅ | 自动选择 `usb-ai-agent-linux-arm64`；已在麒麟 V11 + 飞腾 arm64 桌面实测 |
-| 其他 Linux 架构（armv7、loongarch64、riscv64 等） | ❌ | 当前发行包未内置对应二进制；报“不支持的 CPU 架构”。可用对应架构的 Go 工具链自行交叉编译（核心代码仅用 Go 标准库） |
+| Linux loongarch64（loong64，龙芯） | ✅ | 自动选择 `usb-ai-agent-linux-loong64`；使用官方 Go `linux/loong64` 交叉编译的静态二进制，桌面窗口依赖目标系统 GTK3/WebKit2GTK（待龙芯真机验证） |
+| Linux sw_64（申威） | 🚧 预留识别 | `launch.sh`/`desktop_app.py`/单文件启动器已识别 `sw_64`，但 Go 官方工具链不支持 sw64，需要申威平台侧提供 Go 工具链或编译出的 `usb-ai-agent-linux-sw64` 二进制（放到 `prebuilt/` 或通过 `SW64_BIN` 指定），详见下文“申威 sw64 支持说明” |
+| 其他 Linux 架构（armv7、riscv64 等） | ❌ | 当前发行包未内置对应二进制；报“不支持的 CPU 架构”。可用对应架构的 Go 工具链自行交叉编译（核心代码仅用 Go 标准库） |
 | Windows / macOS | ❌ | 启动器是 bash 脚本、二进制为 Linux ELF，且工具链针对 Linux 系统诊断设计 |
 
 运行时的选择逻辑：
 
 1. 外层 `usb-ai-agent.sh` 是 bash + 自解压 payload，不区分 CPU 架构；
 2. 首次运行（或版本变化）把两个架构的二进制、`launch.sh`、`desktop_app.py`、`app/` 一起解压到脚本旁的隐藏目录 `.usb-ai-agent/`；
-3. `launch.sh` 用 `uname -m` 判断当前机器是 `x86_64/amd64` 还是 `aarch64/arm64`，选择对应二进制启动。
+3. `launch.sh` 用 `uname -m` 判断当前机器是 `x86_64/amd64`、`aarch64/arm64`、`loongarch64/loong64` 还是 `sw_64/sw64/sunway`，选择对应二进制启动。
 
-因此，**同一块 U 盘 / 同一个 `usb-ai-agent.sh` 可以同时用于 x86_64 和 arm64 的 Linux 机器**，无需准备两份脚本；只有存放的 `.usb-ai-agent/` 会被该版本覆盖更新（保留 `config.json` 和 `data/`）。
+因此，**同一块 U 盘 / 同一个 `usb-ai-agent.sh` 可以同时用于 x86_64、arm64 和 loong64 的 Linux 机器**，无需准备多份脚本；只有存放的 `.usb-ai-agent/` 会被该版本覆盖更新（保留 `config.json` 和 `data/`）。
+
+### 申威 sw64 支持说明
+
+Go 官方工具链（截至 Go 1.24）只支持 `linux/loong64`，**不包含申威 `sw_64` 后端**，因此无法在本机直接交叉编译 sw64 版本。启动脚本、桌面窗口启动器和单文件自解压逻辑已经预留了 `sw_64/sw64/sunway` 架构识别，只需提供可执行的申威二进制即可合入：
+
+1. 在申威机器/打包平台上，用平台提供的 Go 编译器（若 `go version` ≥ 1.22 且支持 `GOARCH=sw64` 或对应申威移植版）执行：
+   ```bash
+   CGO_ENABLED=0 GOOS=linux go build -trimpath -tags netgo \
+     -ldflags "-s -w -X main.version=0.1.3" -o usb-ai-agent-linux-sw64 .
+   ```
+   若平台只有 `gccgo`，请提供 `gccgo --version` 与可用的 Go 版本，我们评估/适配后给出编译命令。
+2. 将得到的 `usb-ai-agent-linux-sw64` 放到项目 `prebuilt/usb-ai-agent-linux-sw64`，或执行 `SW64_BIN=/path/to/usb-ai-agent-linux-sw64 ./build.sh`；构建脚本会把它和 amd64/arm64/loong64 一起打进 `dist/usb-ai-agent.sh`。
+3. 若平台侧已经打包成 `.deb`，也可以只提供 `.deb`，我从中提取二进制并集成到单文件版（同时需要目标机的 WebKit2GTK/PyGObject 依赖情况，见下方依赖说明）。
 
 ### 2. 依赖情况
 
@@ -76,7 +91,7 @@
 | 组件 / 模式 | 依赖 | 缺失时的表现 |
 |---|---|---|
 | 单文件自解压 `usb-ai-agent.sh` | Linux + bash + 常见基础命令：`readlink`、`dirname`、`uname`、`awk`、`tail`、`tar`、`gzip`、`mkdir`、`chmod`、`cat`；脚本所在目录可写且允许执行（非 `noexec`），可用空间约 20MB | 解压失败并给出提示；极少数组件缺失的 initramfs/嵌入式系统可改用目录版或自行解压 |
-| 核心二进制（CLI / 本地服务） | 仅 Linux 内核（amd64/arm64）；无外部动态库、无 Go 运行时、无网络资源（前端 HTML/CSS/JS 已内嵌） | — |
+| 核心二进制（CLI / 本地服务） | 仅 Linux 内核（amd64/arm64/loong64，以及集成后的 sw64）；无外部动态库、无 Go 运行时、无网络资源（前端 HTML/CSS/JS 已内嵌） | — |
 | 桌面应用窗口（默认） | Python 3 + PyGObject（`python3-gi`）+ GTK 3（含 `Gtk 3.0` typelib，常见包名 `gir1.2-gtk-3.0`）+ WebKit2GTK 4.1 运行库（`libwebkit2gtk-4.1-0`，提供 `libwebkit2gtk-4.1.so.0`）+ 图形桌面（X11 或 Wayland，推荐有 XWayland） | `desktop_app.py` 退出码 3，`launch.sh` 自动回退到浏览器网页模式；也可直接用 `-cli` 或 `-web -no-open` |
 | 浏览器网页模式 | 一个可用的现代浏览器；`xdg-open`（用于自动打开，非必需，可加 `-no-open` 手动访问 127.0.0.1 地址） | 服务仍会启动并在终端打印地址，可手动打开或 SSH 端口转发 |
 | 桌面窗口的 WebKit2 GI 绑定 | 项目已随包携带 `app/typelibs/`（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0` typelib，约 400KB） | 无需单独安装 `gir1.2-webkit2-4.1`；但 **`libwebkit2gtk-4.1.so.0` 运行库和 GTK3 必须由系统提供**（typelib 只是 GI 元数据，不含 `.so` 共享库） |
@@ -125,11 +140,13 @@ chmod +x usb-ai-agent.sh   # 如果复制后丢失执行权限
 U盘目录/
 ├─ usb-ai-agent.sh              # 只需要复制这一个文件
 └─ .usb-ai-agent/               # 首次运行自动生成（隐藏目录）
-   ├─ launch.sh                  # 启动脚本（自动识别 amd64 / arm64）
+   ├─ launch.sh                  # 启动脚本（自动识别 amd64 / arm64 / loong64 / sw64）
    ├─ desktop_app.py             # 桌面窗口启动器（GTK WebKit2）
    ├─ bin/
    │  ├─ usb-ai-agent-linux-amd64
-   │  └─ usb-ai-agent-linux-arm64
+   │  ├─ usb-ai-agent-linux-arm64
+   │  ├─ usb-ai-agent-linux-loong64
+   │  └─ usb-ai-agent-linux-sw64   # 集成申威预编译产物后出现
    ├─ app/
    │  ├─ icon.png                # 窗口图标
    │  └─ typelibs/               # 随包 WebKit2 GI typelib
@@ -143,12 +160,12 @@ U盘目录/
 
 - **升级**：用新版 `usb-ai-agent.sh` 覆盖旧文件后运行即可，版本标记不一致时自动重新解压程序文件，原有 `config.json` 和 `data/` 保留。
 - **卸载 / 重置**：删除 `usb-ai-agent.sh` 与 `.usb-ai-agent/` 即可；只删 `data/` 可清空历史会话和报告，保留配置。
-- **U 盘要求**：建议 exFAT（Windows/macOS/Linux 通用）或 FAT32；挂载需可写且允许执行（不能是 `noexec`）；解压后运行文件约 14MB，建议预留 20MB 以上空间。
+- **U 盘要求**：建议 exFAT（Windows/macOS/Linux 通用）或 FAT32；挂载需可写且允许执行（不能是 `noexec`）；解压后运行文件约 21MB，建议预留 30MB 以上空间。
 - **注意事项**：脚本依赖 `awk`、`tail`、`tar`、`gzip` 等基础命令，极简系统若缺少这些命令，可改用目录版解压后直接运行 `bin/` 下的二进制。
 
 ### 方式 B：目录版 / 源码目录运行
 
-复制整个 `dist/usb-ai-agent/` 到 U 盘根目录（约 14MB），进入该目录执行：
+复制整个 `dist/usb-ai-agent/` 到 U 盘根目录（约 21MB），进入该目录执行：
 
 ```bash
 cd /path/to/usb-ai-agent
@@ -387,7 +404,7 @@ python3 dev/mockllm.py --port 18080
 ### 环境要求
 
 - Go **1.22+**（仅构建时需要；目标机器无需安装 Go）
-- 交叉编译 Linux amd64 / arm64 静态二进制；打包 `desktop_app.py`、`app/` 等
+- 交叉编译 Linux amd64 / arm64 / loong64 静态二进制（sw64 通过 `prebuilt/` 或 `SW64_BIN` 注入）；打包 `desktop_app.py`、`app/` 等
 
 ### 常用命令
 
@@ -406,7 +423,7 @@ go run . -cli -home ./devhome
 go run . -home ./devhome -port 7788
 
 # 本地开发运行：桌面窗口（先编译当前架构二进制）
-ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/;s/loongarch64/loong64/;s/sw_64/sw64/')"
 go build -o "bin/usb-ai-agent-linux-$ARCH" .
 python3 desktop_app.py --bin "bin/usb-ai-agent-linux-$ARCH" --home ./devhome
 
@@ -421,17 +438,19 @@ python3 desktop_app.py --bin "bin/usb-ai-agent-linux-$ARCH" --home ./devhome
 ```
 bin/
 ├─ usb-ai-agent-linux-amd64
-└─ usb-ai-agent-linux-arm64
+├─ usb-ai-agent-linux-arm64
+├─ usb-ai-agent-linux-loong64
+└─ usb-ai-agent-linux-sw64              # 提供申威预编译产物后生成
 dist/
-├─ usb-ai-agent.sh                     # 【推荐】单文件自解压启动器（约 5.8MB）
-├─ usb-ai-agent/                       # 目录版（约 14MB，已解压）
+├─ usb-ai-agent.sh                     # 【推荐】单文件自解压启动器（约 8.5MB）
+├─ usb-ai-agent/                       # 目录版（约 21MB，已解压）
 │  ├─ launch.sh
 │  ├─ desktop_app.py
 │  ├─ app/{icon.png,typelibs/}
-│  ├─ bin/{usb-ai-agent-linux-amd64,usb-ai-agent-linux-arm64}
+│  ├─ bin/{usb-ai-agent-linux-amd64,usb-ai-agent-linux-arm64,usb-ai-agent-linux-loong64}
 │  ├─ README.md
 │  └─ config.example.json
-└─ usb-ai-agent-<VERSION>-linux.tar.gz  # 目录版压缩包（约 5.8MB）
+└─ usb-ai-agent-<VERSION>-linux.tar.gz  # 目录版压缩包（约 8.5MB）
 ```
 
 单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。`bin/`、`dist/` 已在 `.gitignore` 中排除，仓库只提交源码与打包脚本；克隆后运行 `./build.sh` 即可重新生成单文件版。
@@ -484,7 +503,7 @@ dist/
 - 权限/命令分类是静态启发式，**不是安全沙箱**；无法阻止运行自定义脚本、解释器代码或利用合法命令的副作用；不要在生产关键机器上无条件使用完全访问模式。
 - 不会自动提权；`sudo` 需要交互输入密码，模型执行 `sudo` 可能失败，需要用户手动处理。
 - 未签名二进制可能在启用安全启动/安全加固的系统上被拦截；需要以当前用户权限运行。
-- 目前仅提供 Linux amd64 / arm64；未提供 Windows / macOS 版本。
+- 目前提供 Linux amd64 / arm64 / loong64；申威 sw64 需提供平台侧编译产物后集成；未提供 Windows / macOS 版本。
 - 桌面窗口依赖系统 GTK3 + WebKit2GTK 4.1 运行库；纯 SSH 或缺少依赖的环境请使用 CLI 或浏览器模式。
 - 单文件自解压依赖基础 shell 工具（`awk`/`tail`/`tar`/`gzip` 等）和 U 盘可写、可执行挂载权限。
 - 会话与审计日志为明文；API Key 以明文保存于权限 600 的 `config.json`，不适合多人共享同一 U 盘或不受信任的物理环境。
@@ -495,10 +514,10 @@ dist/
 ## 常见问题 FAQ
 
 **Q：`usb-ai-agent.sh` 可以全架构共用吗？会不会有依赖问题？**
-A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64` 和 `linux/arm64` 两套 Go 静态二进制，同一份脚本可在这两种架构的 Linux 上直接运行，按 `uname -m` 自动选择；不支持其他架构（armv7、loongarch64、riscv64 等）以及 Windows/macOS。依赖方面：CLI 与本地 HTTP 服务只依赖 Linux 内核，不需要 Go/Python/glibc 动态库；单文件解压需要基础命令 `awk/tail/tar/gzip/readlink` 等以及可写可执行的 U 盘目录；桌面窗口额外依赖系统的 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1 运行库（项目自带 WebKit2 typelib，但不含 `.so` 运行库），缺失时自动回退浏览器模式，或直接用 `-cli` / `-web -no-open`；浏览器模式需要一个现代浏览器。详细矩阵见[支持架构与依赖说明](#支持架构与依赖说明)。
+A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64`、`linux/arm64`、`linux/loong64`（龙芯）三套 Go 静态二进制，同一份脚本可在这些架构的 Linux 上直接运行，按 `uname -m` 自动选择；申威 `sw_64` 已预留架构识别，但 Go 官方不支持该架构，需要平台侧提供 Go 工具链/编译产物后合入（构建脚本支持 `prebuilt/usb-ai-agent-linux-sw64` 或 `SW64_BIN`）；其他架构（armv7、riscv64 等）以及 Windows/macOS 暂不支持。依赖方面：CLI 与本地 HTTP 服务只依赖 Linux 内核，不需要 Go/Python/glibc 动态库；单文件解压需要基础命令 `awk/tail/tar/gzip/readlink` 等以及可写可执行的 U 盘目录；桌面窗口额外依赖系统的 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1 运行库（项目自带 WebKit2 typelib，但不含 `.so` 运行库），缺失时自动回退浏览器模式，或直接用 `-cli` / `-web -no-open`；浏览器模式需要一个现代浏览器。详细矩阵见[支持架构与依赖说明](#支持架构与依赖说明)。
 
 **Q：需要把整个项目文件夹放到 U 盘吗？会不会太大？**
-A：不需要。U 盘只需要放 `dist/usb-ai-agent.sh` 一个文件（约 5.8MB），它内置 amd64/arm64 程序、桌面窗口脚本和 WebKit2 typelib；首次运行自动在同目录生成隐藏目录 `.usb-ai-agent/`（解压后约 14MB，含程序、配置与会话数据）。也可以改用目录版 `dist/usb-ai-agent/`（约 14MB）。源码、测试、`dev/`、`web/`、打包中间文件都不需要放。
+A：不需要。U 盘只需要放 `dist/usb-ai-agent.sh` 一个文件（约 8.5MB），它内置 amd64/arm64/loong64 程序、桌面窗口脚本和 WebKit2 typelib；首次运行自动在同目录生成隐藏目录 `.usb-ai-agent/`（解压后约 21MB，含程序、配置与会话数据）。也可以改用目录版 `dist/usb-ai-agent/`（约 21MB）。源码、测试、`dev/`、`web/`、打包中间文件都不需要放。
 
 **Q：单文件版第一次运行后 U 盘上多了 `.usb-ai-agent/` 隐藏目录？**
 A：这是正常运行文件和解压目录：`config.json`（接口配置）与 `data/`（会话、报告、审计）都在里面。不要删除它，否则配置和历史会话会丢失；升级时直接用新版 `usb-ai-agent.sh` 覆盖旧脚本再运行即可，版本号变化会自动重新解压程序文件，配置和数据保留。
