@@ -329,7 +329,7 @@ func (c *cliUI) cmdSessions() {
 			mark = "*"
 		}
 		fmt.Fprintf(c.out, "  %s %2d) %s  %s  %2d 条  %s\n", mark, i+1, s.ID,
-			time.UnixMilli(s.UpdatedAt).Format("2006-01-02 15:04"), s.MessageCount, s.Title)
+			unixMillisToTime(s.UpdatedAt).Format("2006-01-02 15:04"), s.MessageCount, s.Title)
 	}
 	fmt.Fprintln(c.out, c.dim("  输入 /resume <编号或会话ID> 继续该会话。"))
 }
@@ -693,7 +693,7 @@ func (c *cliUI) runTurn(text string) bool {
 	} else {
 		fmt.Fprintln(c.out, c.dim(fmt.Sprintf("（继续会话 %s）", c.session.ID)))
 	}
-	userMsg := ChatMessage{Role: "user", Content: text, TS: time.Now().UnixMilli()}
+	userMsg := ChatMessage{Role: "user", Content: text, TS: nowMillis()}
 	if err := c.app.appendMessage(c.session, userMsg); err != nil {
 		fmt.Fprintln(c.out, c.paint("31", err.Error()))
 		return false
@@ -870,7 +870,7 @@ func (p *cliPrinter) handle(ev Event) {
 				p.newlineIfNeeded()
 			}
 			for _, tc := range msg.ToolCalls {
-				args := map[string]any{}
+				args := map[string]interface{}{}
 				_ = json.Unmarshal([]byte(tc.Arguments), &args)
 				label := cliToolLabel(tc.Name)
 				summary := cliToolSummary(tc.Name, args)
@@ -955,7 +955,7 @@ func cliToolLabel(name string) string {
 	return name
 }
 
-func cliToolSummary(name string, args map[string]any) string {
+func cliToolSummary(name string, args map[string]interface{}) string {
 	switch name {
 	case "run_shell":
 		return "$ " + oneLine(argString(args, "command"))

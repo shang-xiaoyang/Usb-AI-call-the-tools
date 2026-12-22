@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/ioutil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -183,7 +184,7 @@ func configPath(home string) string {
 // loadConfig 读取配置；文件不存在时返回默认配置。
 func loadConfig(home string) (Config, bool, error) {
 	cfg := defaultConfig()
-	data, err := os.ReadFile(configPath(home))
+	data, err := ioutil.ReadFile(configPath(home))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			cfg.normalize()
@@ -211,7 +212,7 @@ func saveConfig(home string, cfg Config) error {
 		return err
 	}
 	tmp := configPath(home) + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := ioutil.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	if err := os.Chmod(tmp, 0o600); err != nil {

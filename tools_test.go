@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,12 +13,12 @@ import (
 
 func newToolEnv(t *testing.T) (*RunEnv, *App) {
 	t.Helper()
-	home := t.TempDir()
+	home := testTempDir(t)
 	app, err := NewApp(home, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	work := t.TempDir()
+	work := testTempDir(t)
 	env := &RunEnv{
 		App:            app,
 		SessionID:      "session-test",
@@ -37,10 +38,10 @@ func TestDecidePermission(t *testing.T) {
 	write := tools["write_file"]
 	shell := tools["run_shell"]
 	report := tools["write_report"]
-	writeArgs := map[string]any{"path": "/tmp/a.conf", "content": "hello"}
-	readShell := map[string]any{"command": "ls -la /tmp"}
-	mutShell := map[string]any{"command": "systemctl restart nginx"}
-	catShell := map[string]any{"command": "rm -rf /"}
+	writeArgs := map[string]interface{}{"path": "/tmp/a.conf", "content": "hello"}
+	readShell := map[string]interface{}{"command": "ls -la /tmp"}
+	mutShell := map[string]interface{}{"command": "systemctl restart nginx"}
+	catShell := map[string]interface{}{"command": "rm -rf /"}
 
 	// 只读模式
 	if d := decidePermission(ModeReadonly, read, nil); !d.Allow || d.NeedConfirm {
@@ -99,20 +100,20 @@ func TestToolFileOperations(t *testing.T) {
 	file := filepath.Join(env.WorkDir, "sub", "demo.conf")
 	content := "line1\nline2 with needle\nline3\nline4\n"
 
-	out, err := toolWriteFile(ctx, map[string]any{"path": file, "content": content, "reason": "test"}, env)
+	out, err := toolWriteFile(ctx, map[string]interface{}{"path": file, "content": content, "reason": "test"}, env)
 	if err != nil {
 		t.Fatalf("write_file: %v", err)
 	}
 	if !strings.Contains(out, "已写入文件") {
 		t.Errorf("write output = %q", out)
 	}
-	raw, err := os.ReadFile(file)
+	raw, err := ioutil.ReadFile(file)
 	if err != nil || string(raw) != content {
 		t.Fatalf("file content mismatch: %v %q", err, raw)
 	}
 
 	// read_file with offset/limit
-	out, err = toolReadFile(ctx, map[string]any{"path": file, "offset": 2, "limit": 2}, env)
+	out, err = toolReadFile(ctx, map[string]interface{}{"path": file, "offset": 2, "limit": 2}, env)
 	if err != nil {
 		t.Fatalf("read_file: %v", err)
 	}
@@ -121,7 +122,7 @@ func TestToolFileOperations(t *testing.T) {
 	}
 
 	// list_dir
-	out, err = toolListDir(ctx, map[string]any{"path": filepath.Join(env.WorkDir, "sub")}, env)
+	out, err = toolListDir(ctx, map[string]interface{}{"path": filepath.Join(env.WorkDir, "sub")}, env)
 	if err != nil {
 		t.Fatalf("list_dir: %v", err)
 	}
@@ -130,7 +131,7 @@ func TestToolFileOperations(t *testing.T) {
 	}
 
 	// search_files
-	out, err = toolSearchFiles(ctx, map[string]any{"path": env.WorkDir, "query": "NEEDLE", "filename": "*.conf"}, env)
+	out, err = toolSearchFiles(ctx, map[string]interface{}{"path": env.WorkDir, "query": "NEEDLE", "filename": "*.conf"}, env)
 	if err != nil {
 		t.Fatalf("search_files: %v", err)
 	}
@@ -138,7 +139,7 @@ func TestToolFileOperations(t *testing.T) {
 		t.Errorf("search_files output = %q", out)
 	}
 	// regex 大小写敏感
-	out, err = toolSearchFiles(ctx, map[string]any{"path": env.WorkDir, "query": "NEEDLE", "ignore_case": false}, env)
+	out, err = toolSearchFiles(ctx, map[string]interface{}{"path": env.WorkDir, "query": "NEEDLE", "ignore_case": false}, env)
 	if err != nil {
 		t.Fatalf("search_files: %v", err)
 	}
@@ -147,18 +148,18 @@ func TestToolFileOperations(t *testing.T) {
 	}
 
 	// write_report 保存到 U 盘数据目录
-	out, err = toolWriteReport(ctx, map[string]any{"title": "网络排查报告", "content": "## 结论\n一切正常"}, env)
+	out, err = toolWriteReport(ctx, map[string]interface{}{"title": "网络排查报告", "content": "## 结论\n一切正常"}, env)
 	if err != nil {
 		t.Fatalf("write_report: %v", err)
 	}
-	entries, err := os.ReadDir(app.reportsDir())
+	entries, err := ioutil.ReadDir(app.reportsDir())
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("reports dir: %v entries=%v", err, entries)
 	}
 	if !strings.HasSuffix(entries[0].Name(), ".md") || !strings.Contains(entries[0].Name(), "网络排查报告") {
 		t.Errorf("report filename = %q", entries[0].Name())
 	}
-	reportData, _ := os.ReadFile(filepath.Join(app.reportsDir(), entries[0].Name()))
+	reportData, _ := ioutil.ReadFile(filepath.Join(app.reportsDir(), entries[0].Name()))
 	if !strings.Contains(string(reportData), "# 网络排查报告") || !strings.Contains(string(reportData), "会话 ID：session-test") {
 		t.Errorf("report content = %q", reportData)
 	}
@@ -171,7 +172,7 @@ func TestRunShellTool(t *testing.T) {
 	env, _ := newToolEnv(t)
 	ctx := context.Background()
 
-	out, err := toolRunShell(ctx, map[string]any{"command": "echo hello; echo oops >&2; exit 3"}, env)
+	out, err := toolRunShell(ctx, map[string]interface{}{"command": "echo hello; echo oops >&2; exit 3"}, env)
 	if err != nil {
 		t.Fatalf("run_shell: %v", err)
 	}
@@ -181,7 +182,7 @@ func TestRunShellTool(t *testing.T) {
 
 	// 超时终止
 	start := time.Now()
-	out, err = toolRunShell(ctx, map[string]any{"command": "sleep 5; echo late", "timeout_sec": 1}, env)
+	out, err = toolRunShell(ctx, map[string]interface{}{"command": "sleep 5; echo late", "timeout_sec": 1}, env)
 	if err != nil {
 		t.Fatalf("run_shell timeout returned error: %v", err)
 	}
@@ -193,11 +194,11 @@ func TestRunShellTool(t *testing.T) {
 	}
 
 	// 缺少参数
-	if _, err := toolRunShell(ctx, map[string]any{}, env); err == nil {
+	if _, err := toolRunShell(ctx, map[string]interface{}{}, env); err == nil {
 		t.Error("expected error for missing command")
 	}
 	// 不存在的工作目录
-	if _, err := toolRunShell(ctx, map[string]any{"command": "pwd", "cwd": "/definitely/not/exist"}, env); err == nil {
+	if _, err := toolRunShell(ctx, map[string]interface{}{"command": "pwd", "cwd": "/definitely/not/exist"}, env); err == nil {
 		t.Error("expected error for bad cwd")
 	}
 }
@@ -246,7 +247,7 @@ func TestSystemInfoAndNetworkTools(t *testing.T) {
 	if !strings.Contains(netOut, "##") {
 		t.Errorf("network info unexpected: %q", netOut)
 	}
-	procOut, err := toolGetProcesses(ctx, map[string]any{"limit": 5}, env)
+	procOut, err := toolGetProcesses(ctx, map[string]interface{}{"limit": 5}, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,23 +264,23 @@ func TestGetLogsFile(t *testing.T) {
 		sb.WriteString("log line\n")
 	}
 	sb.WriteString("last line here\n")
-	if err := os.WriteFile(logPath, []byte(sb.String()), 0o644); err != nil {
+	if err := ioutil.WriteFile(logPath, []byte(sb.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := toolGetLogs(context.Background(), map[string]any{"source": "file", "path": logPath, "lines": 3}, env)
+	out, err := toolGetLogs(context.Background(), map[string]interface{}{"source": "file", "path": logPath, "lines": 3}, env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "last line here") || strings.Count(out, "log line") > 3 {
 		t.Errorf("tail output = %q", out)
 	}
-	if _, err := toolGetLogs(context.Background(), map[string]any{"source": "nope"}, env); err == nil {
+	if _, err := toolGetLogs(context.Background(), map[string]interface{}{"source": "nope"}, env); err == nil {
 		t.Error("expected error for unsupported source")
 	}
 }
 
 func TestConfigSaveLoadAndValidation(t *testing.T) {
-	home := t.TempDir()
+	home := testTempDir(t)
 	cfg, exists, err := loadConfig(home)
 	if err != nil || exists {
 		t.Fatalf("expected missing config: exists=%v err=%v", exists, err)
@@ -357,7 +358,7 @@ func TestPrepareOpenAIRequestShape(t *testing.T) {
 	if out[0]["role"] != "system" || out[0]["content"] != "sys" {
 		t.Errorf("system msg = %+v", out[0])
 	}
-	tcs, ok := out[2]["tool_calls"].([]map[string]any)
+	tcs, ok := out[2]["tool_calls"].([]map[string]interface{})
 	if !ok || len(tcs) != 1 || tcs[0]["id"] != "c1" {
 		t.Errorf("tool_calls = %+v", out[2]["tool_calls"])
 	}

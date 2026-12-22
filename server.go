@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -247,7 +246,7 @@ func (a *App) withHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -255,18 +254,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]any{"error": msg})
+	writeJSON(w, status, map[string]interface{}{"error": msg})
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst interface{}, maxBytes int64) error {
 	if ct := strings.ToLower(r.Header.Get("Content-Type")); ct != "" && !strings.HasPrefix(ct, "application/json") {
 		return errors.New("Content-Type 必须是 application/json")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
+		// Go 1.13 没有导出的 http.MaxBytesError，按错误文本兼容各版本
+		if strings.Contains(err.Error(), "request body too large") {
 			return fmt.Errorf("请求体过大（上限 %d MB）", maxBytes/1024/1024)
 		}
 		if errors.Is(err, io.EOF) {
@@ -277,10 +276,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64)
 	return nil
 }
 
-func (a *App) configResponse(cfg Config) map[string]any {
-	return map[string]any{
+func (a *App) configResponse(cfg Config) map[string]interface{} {
+	return map[string]interface{}{
 		"config": cfg,
-		"meta": map[string]any{
+		"meta": map[string]interface{}{
 			"home":       a.home,
 			"dataDir":    filepath.Join(a.home, "data"),
 			"configPath": configPath(a.home),
@@ -319,8 +318,8 @@ func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(webContent, p)
-	if err != nil {
+	data, ok := webAsset(p)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -337,7 +336,7 @@ func (a *App) handleProviders(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"providers": providerPresets()})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"providers": providerPresets()})
 }
 
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -422,10 +421,10 @@ func (a *App) handleTest(w http.ResponseWriter, r *http.Request) {
 	cfg.normalize()
 	reply, latencyMs, err := TestConnection(cfg)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": false, "message": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reply": reply, "latencyMs": latencyMs, "message": "连接成功"})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "reply": reply, "latencyMs": latencyMs, "message": "连接成功"})
 }
 
 func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
@@ -441,10 +440,10 @@ func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 	cfg.normalize()
 	models, err := FetchModels(cfg)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": false, "error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": models})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "models": models})
 }
 
 func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
@@ -457,7 +456,7 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "读取会话列表失败: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": list})
 }
 
 func (a *App) handleSessionGet(w http.ResponseWriter, r *http.Request) {
@@ -483,8 +482,8 @@ func (a *App) handleSessionGet(w http.ResponseWriter, r *http.Request) {
 	if s.Messages == nil {
 		s.Messages = []ChatMessage{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"session": map[string]any{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"session": map[string]interface{}{
 			"id":        s.ID,
 			"title":     s.Title,
 			"createdAt": s.CreatedAt,
@@ -549,7 +548,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		created = true
 	}
 
-	userMsg := ChatMessage{Role: "user", Content: msg, TS: time.Now().UnixMilli()}
+	userMsg := ChatMessage{Role: "user", Content: msg, TS: nowMillis()}
 	if err := a.appendMessage(session, userMsg); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -626,7 +625,7 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "确认请求不存在或已过期")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
 }
 
 func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
@@ -635,5 +634,5 @@ func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stopped := a.stopRun()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stopped": stopped})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "stopped": stopped})
 }

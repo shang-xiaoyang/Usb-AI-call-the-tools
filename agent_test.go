@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,7 +31,7 @@ type mockResponse struct {
 type mockReqRecord struct {
 	Path    string
 	Headers http.Header
-	Body    map[string]any
+	Body    map[string]interface{}
 }
 
 type mockLLM struct {
@@ -47,7 +47,7 @@ func newMockLLM(t *testing.T, format string, responses []mockResponse) *mockLLM 
 	t.Helper()
 	m := &mockLLM{format: format, responses: responses}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.handle))
-	t.Cleanup(m.srv.Close)
+	registerTestCleanup(m.srv.Close)
 	return m
 }
 
@@ -62,8 +62,8 @@ func (m *mockLLM) Requests() []mockReqRecord {
 }
 
 func (m *mockLLM) handle(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	var parsed map[string]any
+	body, _ := ioutil.ReadAll(r.Body)
+	var parsed map[string]interface{}
 	_ = json.Unmarshal(body, &parsed)
 	m.mu.Lock()
 	m.requests = append(m.requests, mockReqRecord{Path: r.URL.Path, Headers: r.Header.Clone(), Body: parsed})
@@ -84,20 +84,20 @@ func (m *mockLLM) handle(w http.ResponseWriter, r *http.Request) {
 func (m *mockLLM) writeOpenAI(w http.ResponseWriter, resp mockResponse) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl := w.(http.Flusher)
-	send := func(v any) {
+	send := func(v interface{}) {
 		b, _ := json.Marshal(v)
 		fmt.Fprintf(w, "data: %s\n\n", b)
 		fl.Flush()
 	}
 	if resp.Reasoning != "" {
-		send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": resp.Reasoning}}}})
+		send(map[string]interface{}{"choices": []interface{}{map[string]interface{}{"delta": map[string]interface{}{"reasoning_content": resp.Reasoning}}}})
 	}
 	if resp.Content != "" {
 		runes := []rune(resp.Content)
 		mid := len(runes) / 2
-		send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": string(runes[:mid])}}}})
+		send(map[string]interface{}{"choices": []interface{}{map[string]interface{}{"delta": map[string]interface{}{"content": string(runes[:mid])}}}})
 		if mid < len(runes) {
-			send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": string(runes[mid:])}}}})
+			send(map[string]interface{}{"choices": []interface{}{map[string]interface{}{"delta": map[string]interface{}{"content": string(runes[mid:])}}}})
 		}
 	}
 	if resp.ToolName != "" {
@@ -105,15 +105,15 @@ func (m *mockLLM) writeOpenAI(w http.ResponseWriter, resp mockResponse) {
 		if id == "" {
 			id = "call_mock_1"
 		}
-		send(map[string]any{"choices": []any{map[string]any{
-			"delta": map[string]any{"tool_calls": []any{map[string]any{
+		send(map[string]interface{}{"choices": []interface{}{map[string]interface{}{
+			"delta": map[string]interface{}{"tool_calls": []interface{}{map[string]interface{}{
 				"index": 0, "id": id, "type": "function",
-				"function": map[string]any{"name": resp.ToolName, "arguments": resp.ToolArgs},
+				"function": map[string]interface{}{"name": resp.ToolName, "arguments": resp.ToolArgs},
 			}}},
 		}}})
-		send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+		send(map[string]interface{}{"choices": []interface{}{map[string]interface{}{"delta": map[string]interface{}{}, "finish_reason": "tool_calls"}}})
 	} else {
-		send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
+		send(map[string]interface{}{"choices": []interface{}{map[string]interface{}{"delta": map[string]interface{}{}, "finish_reason": "stop"}}})
 	}
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	fl.Flush()
@@ -122,18 +122,18 @@ func (m *mockLLM) writeOpenAI(w http.ResponseWriter, resp mockResponse) {
 func (m *mockLLM) writeAnthropic(w http.ResponseWriter, resp mockResponse) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl := w.(http.Flusher)
-	send := func(evType string, payload map[string]any) {
+	send := func(evType string, payload map[string]interface{}) {
 		payload["type"] = evType
 		b, _ := json.Marshal(payload)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evType, b)
 		fl.Flush()
 	}
-	send("message_start", map[string]any{"message": map[string]any{"usage": map[string]any{"input_tokens": 10, "output_tokens": 1}}})
+	send("message_start", map[string]interface{}{"message": map[string]interface{}{"usage": map[string]interface{}{"input_tokens": 10, "output_tokens": 1}}})
 	idx := 0
 	if resp.Content != "" {
-		send("content_block_start", map[string]any{"index": idx, "content_block": map[string]any{"type": "text", "text": ""}})
-		send("content_block_delta", map[string]any{"index": idx, "delta": map[string]any{"type": "text_delta", "text": resp.Content}})
-		send("content_block_stop", map[string]any{"index": idx})
+		send("content_block_start", map[string]interface{}{"index": idx, "content_block": map[string]interface{}{"type": "text", "text": ""}})
+		send("content_block_delta", map[string]interface{}{"index": idx, "delta": map[string]interface{}{"type": "text_delta", "text": resp.Content}})
+		send("content_block_stop", map[string]interface{}{"index": idx})
 		idx++
 	}
 	stopReason := "end_turn"
@@ -142,13 +142,13 @@ func (m *mockLLM) writeAnthropic(w http.ResponseWriter, resp mockResponse) {
 		if id == "" {
 			id = "toolu_mock_1"
 		}
-		send("content_block_start", map[string]any{"index": idx, "content_block": map[string]any{"type": "tool_use", "id": id, "name": resp.ToolName, "input": map[string]any{}}})
-		send("content_block_delta", map[string]any{"index": idx, "delta": map[string]any{"type": "input_json_delta", "partial_json": resp.ToolArgs}})
-		send("content_block_stop", map[string]any{"index": idx})
+		send("content_block_start", map[string]interface{}{"index": idx, "content_block": map[string]interface{}{"type": "tool_use", "id": id, "name": resp.ToolName, "input": map[string]interface{}{}}})
+		send("content_block_delta", map[string]interface{}{"index": idx, "delta": map[string]interface{}{"type": "input_json_delta", "partial_json": resp.ToolArgs}})
+		send("content_block_stop", map[string]interface{}{"index": idx})
 		stopReason = "tool_use"
 	}
-	send("message_delta", map[string]any{"delta": map[string]any{"stop_reason": stopReason}, "usage": map[string]any{"output_tokens": 5}})
-	send("message_stop", map[string]any{})
+	send("message_delta", map[string]interface{}{"delta": map[string]interface{}{"stop_reason": stopReason}, "usage": map[string]interface{}{"output_tokens": 5}})
+	send("message_stop", map[string]interface{}{})
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +157,7 @@ func (m *mockLLM) writeAnthropic(w http.ResponseWriter, resp mockResponse) {
 
 func setupTestApp(t *testing.T, mode, llmURL, format string) (*App, *httptest.Server) {
 	t.Helper()
-	home := t.TempDir()
+	home := testTempDir(t)
 	app, err := NewApp(home, "test")
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
@@ -183,16 +183,16 @@ func setupTestApp(t *testing.T, mode, llmURL, format string) (*App, *httptest.Se
 		t.Fatalf("setConfig: %v", err)
 	}
 	ts := httptest.NewServer(app.routes())
-	t.Cleanup(ts.Close)
+	registerTestCleanup(ts.Close)
 	return app, ts
 }
 
 type sseEventRec struct {
 	Name string
-	Data map[string]any
+	Data map[string]interface{}
 }
 
-func runChatSSE(t *testing.T, baseURL string, reqBody map[string]any, onEvent func(sseEventRec)) []sseEventRec {
+func runChatSSE(t *testing.T, baseURL string, reqBody map[string]interface{}, onEvent func(sseEventRec)) []sseEventRec {
 	t.Helper()
 	payload, _ := json.Marshal(reqBody)
 	client := &http.Client{Timeout: 25 * time.Second}
@@ -207,7 +207,7 @@ func runChatSSE(t *testing.T, baseURL string, reqBody map[string]any, onEvent fu
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := ioutil.ReadAll(resp.Body)
 		t.Fatalf("chat status %d: %s", resp.StatusCode, b)
 	}
 	sc := bufio.NewScanner(resp.Body)
@@ -220,7 +220,7 @@ func runChatSSE(t *testing.T, baseURL string, reqBody map[string]any, onEvent fu
 			evName = ""
 			return
 		}
-		var data map[string]any
+		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(strings.Join(dataLines, "\n")), &data); err != nil {
 			t.Fatalf("invalid SSE data: %v (%v)", err, dataLines)
 		}
@@ -251,7 +251,7 @@ func runChatSSE(t *testing.T, baseURL string, reqBody map[string]any, onEvent fu
 	return events
 }
 
-func postJSON(t *testing.T, url string, body any, out any) int {
+func postJSON(t *testing.T, url string, body interface{}, out interface{}) int {
 	t.Helper()
 	payload, _ := json.Marshal(body)
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -260,7 +260,7 @@ func postJSON(t *testing.T, url string, body any, out any) int {
 		t.Fatalf("POST %s: %v", url, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, _ := ioutil.ReadAll(resp.Body)
 	if out != nil && len(data) > 0 {
 		_ = json.Unmarshal(data, out)
 	}
@@ -296,7 +296,7 @@ func lastAssistantContent(t *testing.T, events []sseEventRec) string {
 	if len(done) == 0 {
 		t.Fatal("no assistant_done event")
 	}
-	msg, _ := done[len(done)-1].Data["message"].(map[string]any)
+	msg, _ := done[len(done)-1].Data["message"].(map[string]interface{})
 	content, _ := msg["content"].(string)
 	return content
 }
@@ -312,7 +312,7 @@ func TestChatAutoModeReadOnlyShell(t *testing.T) {
 	})
 	app, ts := setupTestApp(t, ModeAuto, mock.URL(), FormatOpenAI)
 
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "测试一下自动模式"}, nil)
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "测试一下自动模式"}, nil)
 	sessionID := mustSessionID(t, events)
 
 	if len(findEvents(events, "confirm_request")) != 0 {
@@ -354,7 +354,7 @@ func TestChatAutoModeReadOnlyShell(t *testing.T) {
 	}
 
 	// 审计日志
-	audit, err := os.ReadFile(app.auditPath())
+	audit, err := ioutil.ReadFile(app.auditPath())
 	if err != nil {
 		t.Fatalf("read audit: %v", err)
 	}
@@ -373,15 +373,15 @@ func TestChatAutoModeReadOnlyShell(t *testing.T) {
 	if _, ok := reqs[0].Body["tools"]; !ok {
 		t.Error("first request missing tools")
 	}
-	msgs, _ := reqs[1].Body["messages"].([]any)
+	msgs, _ := reqs[1].Body["messages"].([]interface{})
 	if len(msgs) < 3 {
 		t.Fatalf("second request messages too short: %d", len(msgs))
 	}
-	firstMsg, _ := msgs[0].(map[string]any)
+	firstMsg, _ := msgs[0].(map[string]interface{})
 	if firstMsg["role"] != "system" {
 		t.Errorf("first message role = %v", firstMsg["role"])
 	}
-	lastMsg, _ := msgs[len(msgs)-1].(map[string]any)
+	lastMsg, _ := msgs[len(msgs)-1].(map[string]interface{})
 	if lastMsg["role"] != "tool" || !strings.Contains(fmt.Sprint(lastMsg["content"]), "hello-usb-agent") {
 		t.Errorf("last message should be tool result: %+v", lastMsg)
 	}
@@ -395,8 +395,8 @@ func TestChatAskConfirmDeny(t *testing.T) {
 	app, ts := setupTestApp(t, ModeAsk, mock.URL(), FormatOpenAI)
 
 	var confirmCount int
-	var resolvedApproved any
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "执行一个命令"}, func(ev sseEventRec) {
+	var resolvedApproved interface{}
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "执行一个命令"}, func(ev sseEventRec) {
 		switch ev.Name {
 		case "confirm_request":
 			confirmCount++
@@ -408,8 +408,8 @@ func TestChatAskConfirmDeny(t *testing.T) {
 			if !strings.Contains(fmt.Sprint(ev.Data["details"]), "should-not-run-deny") {
 				t.Errorf("confirm details missing command: %v", ev.Data["details"])
 			}
-			var out map[string]any
-			code := postJSON(t, ts.URL+"/api/confirm", map[string]any{"id": id, "approved": false}, &out)
+			var out map[string]interface{}
+			code := postJSON(t, ts.URL+"/api/confirm", map[string]interface{}{"id": id, "approved": false}, &out)
 			if code != 200 {
 				t.Errorf("confirm POST status = %d", code)
 			}
@@ -439,7 +439,7 @@ func TestChatAskConfirmDeny(t *testing.T) {
 	if got := lastAssistantContent(t, events); !strings.Contains(got, "取消") {
 		t.Errorf("final content = %q", got)
 	}
-	audit, _ := os.ReadFile(app.auditPath())
+	audit, _ := ioutil.ReadFile(app.auditPath())
 	if !strings.Contains(string(audit), `"decision":"denied"`) {
 		t.Errorf("audit missing denied: %s", audit)
 	}
@@ -452,10 +452,10 @@ func TestChatAskConfirmApprove(t *testing.T) {
 	})
 	app, ts := setupTestApp(t, ModeAsk, mock.URL(), FormatOpenAI)
 
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "执行 echo"}, func(ev sseEventRec) {
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "执行 echo"}, func(ev sseEventRec) {
 		if ev.Name == "confirm_request" {
 			id, _ := ev.Data["confirmId"].(string)
-			postJSON(t, ts.URL+"/api/confirm", map[string]any{"id": id, "approved": true}, nil)
+			postJSON(t, ts.URL+"/api/confirm", map[string]interface{}{"id": id, "approved": true}, nil)
 		}
 	})
 	results := findEvents(events, "tool_result")
@@ -469,7 +469,7 @@ func TestChatAskConfirmApprove(t *testing.T) {
 	if !strings.Contains(out, "confirm-approve-ok") {
 		t.Errorf("output = %q", out)
 	}
-	audit, _ := os.ReadFile(app.auditPath())
+	audit, _ := ioutil.ReadFile(app.auditPath())
 	if !strings.Contains(string(audit), `"decision":"approved"`) {
 		t.Errorf("audit missing approved: %s", audit)
 	}
@@ -482,7 +482,7 @@ func TestChatCatastrophicBlockedInFullMode(t *testing.T) {
 	})
 	app, ts := setupTestApp(t, ModeFull, mock.URL(), FormatOpenAI)
 
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "删除根目录"}, nil)
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "删除根目录"}, nil)
 	if len(findEvents(events, "confirm_request")) != 0 {
 		t.Error("catastrophic command should be blocked without a confirm dialog")
 	}
@@ -497,16 +497,16 @@ func TestChatCatastrophicBlockedInFullMode(t *testing.T) {
 	if !strings.Contains(out, "已强制拦截") {
 		t.Errorf("output = %q", out)
 	}
-	audit, _ := os.ReadFile(app.auditPath())
+	audit, _ := ioutil.ReadFile(app.auditPath())
 	if !strings.Contains(string(audit), `"decision":"blocked"`) {
 		t.Errorf("audit missing blocked: %s", audit)
 	}
 }
 
 func TestChatReadonlyDeniesWriteAndMutatingShell(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := testTempDir(t)
 	target := tmp + "/readonly-should-not-exist.txt"
-	args, _ := json.Marshal(map[string]any{"path": target, "content": "hello"})
+	args, _ := json.Marshal(map[string]interface{}{"path": target, "content": "hello"})
 	mock := newMockLLM(t, FormatOpenAI, []mockResponse{
 		{ToolName: "write_file", ToolArgs: string(args)},
 		{ToolName: "run_shell", ToolArgs: `{"command":"touch ` + tmp + `/shell-should-not-exist"}`},
@@ -514,7 +514,7 @@ func TestChatReadonlyDeniesWriteAndMutatingShell(t *testing.T) {
 	})
 	_, ts := setupTestApp(t, ModeReadonly, mock.URL(), FormatOpenAI)
 
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "尝试修改"}, nil)
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "尝试修改"}, nil)
 	if len(findEvents(events, "confirm_request")) != 0 {
 		t.Error("readonly mode should deny directly without confirm")
 	}
@@ -547,7 +547,7 @@ func TestChatAnthropicEndToEnd(t *testing.T) {
 	})
 	_, ts := setupTestApp(t, ModeAuto, mock.URL(), FormatAnthropic)
 
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "查看系统信息"}, nil)
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "查看系统信息"}, nil)
 	results := findEvents(events, "tool_result")
 	if len(results) != 1 {
 		t.Fatalf("expected 1 tool result, got %d", len(results))
@@ -577,13 +577,13 @@ func TestChatAnthropicEndToEnd(t *testing.T) {
 		t.Error("anthropic request missing system")
 	}
 	// 第二轮应包含 assistant tool_use 与 user tool_result
-	msgs, _ := reqs[1].Body["messages"].([]any)
+	msgs, _ := reqs[1].Body["messages"].([]interface{})
 	foundToolResult := false
 	for _, mi := range msgs {
-		m, _ := mi.(map[string]any)
-		blocks, _ := m["content"].([]any)
+		m, _ := mi.(map[string]interface{})
+		blocks, _ := m["content"].([]interface{})
 		for _, bi := range blocks {
-			b, _ := bi.(map[string]any)
+			b, _ := bi.(map[string]interface{})
 			if b["type"] == "tool_result" && b["tool_use_id"] == "toolu_test_1" {
 				foundToolResult = true
 			}
@@ -657,7 +657,7 @@ func TestHTTPAPIAndStatic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := ioutil.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != 200 || !strings.Contains(string(body), "U盘 AI 诊断助手") {
 		t.Errorf("index page unexpected: status=%d", resp.StatusCode)
@@ -704,14 +704,14 @@ func TestHTTPAPIAndStatic(t *testing.T) {
 	}
 
 	// mode 切换与持久化
-	code := postJSON(t, ts.URL+"/api/mode", map[string]any{"mode": "auto"}, nil)
+	code := postJSON(t, ts.URL+"/api/mode", map[string]interface{}{"mode": "auto"}, nil)
 	if code != 200 {
 		t.Errorf("mode switch status = %d", code)
 	}
 	r, _ = http.Get(ts.URL + "/api/config")
 	var cfgResp struct {
-		Config Config         `json:"config"`
-		Meta   map[string]any `json:"meta"`
+		Config Config                 `json:"config"`
+		Meta   map[string]interface{} `json:"meta"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&cfgResp)
 	r.Body.Close()
@@ -723,12 +723,12 @@ func TestHTTPAPIAndStatic(t *testing.T) {
 	}
 
 	// 非法模式
-	if code := postJSON(t, ts.URL+"/api/mode", map[string]any{"mode": "god"}, nil); code != 400 {
+	if code := postJSON(t, ts.URL+"/api/mode", map[string]interface{}{"mode": "god"}, nil); code != 400 {
 		t.Errorf("invalid mode status = %d, want 400", code)
 	}
 
 	// 主题切换、持久化与非法值校验
-	if code := postJSON(t, ts.URL+"/api/theme", map[string]any{"theme": "light"}, nil); code != 200 {
+	if code := postJSON(t, ts.URL+"/api/theme", map[string]interface{}{"theme": "light"}, nil); code != 200 {
 		t.Errorf("theme switch status = %d, want 200", code)
 	}
 	r, _ = http.Get(ts.URL + "/api/config")
@@ -737,10 +737,10 @@ func TestHTTPAPIAndStatic(t *testing.T) {
 	if cfgResp.Config.Theme != ThemeLight {
 		t.Errorf("theme not persisted: %q", cfgResp.Config.Theme)
 	}
-	if code := postJSON(t, ts.URL+"/api/theme", map[string]any{"theme": "neon"}, nil); code != 400 {
+	if code := postJSON(t, ts.URL+"/api/theme", map[string]interface{}{"theme": "neon"}, nil); code != 400 {
 		t.Errorf("invalid theme status = %d, want 400", code)
 	}
-	if code := postJSON(t, ts.URL+"/api/theme", map[string]any{"theme": "dark"}, nil); code != 200 {
+	if code := postJSON(t, ts.URL+"/api/theme", map[string]interface{}{"theme": "dark"}, nil); code != 200 {
 		t.Errorf("theme reset status = %d, want 200", code)
 	}
 
@@ -756,11 +756,11 @@ func TestHTTPAPIAndStatic(t *testing.T) {
 		}
 	}
 	// 空消息
-	if code := postJSON(t, ts.URL+"/api/chat", map[string]any{"message": "   "}, nil); code != 400 {
+	if code := postJSON(t, ts.URL+"/api/chat", map[string]interface{}{"message": "   "}, nil); code != 400 {
 		t.Errorf("empty message status = %d, want 400", code)
 	}
 	// 非法配置
-	if code := postJSON(t, ts.URL+"/api/config", map[string]any{"baseUrl": "", "model": ""}, nil); code != 400 {
+	if code := postJSON(t, ts.URL+"/api/config", map[string]interface{}{"baseUrl": "", "model": ""}, nil); code != 400 {
 		t.Errorf("invalid config status = %d, want 400", code)
 	}
 }
@@ -781,10 +781,10 @@ func TestChatStopCancelsRun(t *testing.T) {
 	app, ts := setupTestApp(t, ModeAsk, hang.URL, FormatOpenAI)
 
 	stopped := false
-	events := runChatSSE(t, ts.URL, map[string]any{"message": "会被停止的任务"}, func(ev sseEventRec) {
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "会被停止的任务"}, func(ev sseEventRec) {
 		if ev.Name == "status" && !stopped {
 			stopped = true
-			postJSON(t, ts.URL+"/api/stop", map[string]any{}, nil)
+			postJSON(t, ts.URL+"/api/stop", map[string]interface{}{}, nil)
 		}
 	})
 	errs := findEvents(events, "error")
@@ -825,7 +825,7 @@ func TestChatConflictWhileRunning(t *testing.T) {
 	}
 	defer app.endRun(rs)
 
-	code := postJSON(t, ts.URL+"/api/chat", map[string]any{"message": "hi"}, nil)
+	code := postJSON(t, ts.URL+"/api/chat", map[string]interface{}{"message": "hi"}, nil)
 	if code != 409 {
 		t.Errorf("expected 409 while running, got %d", code)
 	}

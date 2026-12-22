@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/ioutil"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,8 +38,8 @@ type sessionMetaData struct {
 }
 
 type sessionEnvelope struct {
-	Type string `json:"type"`
-	Data any    `json:"data"`
+	Type string      `json:"type"`
+	Data interface{} `json:"data"`
 }
 
 type sessionEnvelopeRaw struct {
@@ -116,7 +117,7 @@ func (a *App) newSession(firstText string) (*Session, error) {
 		return nil, err
 	}
 	id := newSessionID()
-	now := time.Now().UnixMilli()
+	now := nowMillis()
 	s := &Session{
 		ID:        id,
 		Title:     makeSessionTitle(firstText),
@@ -183,7 +184,7 @@ func (a *App) loadSession(id string) (*Session, error) {
 	}
 	if s.CreatedAt == 0 {
 		if st, err := os.Stat(path); err == nil {
-			s.CreatedAt = st.ModTime().UnixMilli()
+			s.CreatedAt = timeToMillis(st.ModTime())
 		}
 	}
 	return s, nil
@@ -191,7 +192,7 @@ func (a *App) loadSession(id string) (*Session, error) {
 
 func (a *App) appendMessage(s *Session, m ChatMessage) error {
 	if m.TS == 0 {
-		m.TS = time.Now().UnixMilli()
+		m.TS = nowMillis()
 	}
 	if err := a.writeSessionLine(s.path, sessionEnvelope{Type: "message", Data: m}); err != nil {
 		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
@@ -201,7 +202,7 @@ func (a *App) appendMessage(s *Session, m ChatMessage) error {
 }
 
 func (a *App) listSessions() ([]SessionSummary, error) {
-	entries, err := os.ReadDir(a.sessionsDir())
+	entries, err := ioutil.ReadDir(a.sessionsDir())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []SessionSummary{}, nil
@@ -220,7 +221,7 @@ func (a *App) listSessions() ([]SessionSummary, error) {
 		path := filepath.Join(a.sessionsDir(), e.Name())
 		summary := SessionSummary{ID: id, Title: "历史对话"}
 		if st, err := os.Stat(path); err == nil {
-			summary.UpdatedAt = st.ModTime().UnixMilli()
+			summary.UpdatedAt = timeToMillis(st.ModTime())
 			summary.CreatedAt = summary.UpdatedAt
 		}
 		f, err := os.Open(path)

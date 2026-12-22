@@ -2,7 +2,7 @@ Source: usb-ai-agent
 Section: admin
 Priority: optional
 Maintainer: Shang Xiaoyang <shangxiaoyang@kylinos.cn>
-Build-Depends: debhelper (>= 11), golang-go (>= 1.18~)
+Build-Depends: debhelper (>= 11), golang-go (>= 1.13~)
 Standards-Version: 4.6.2
 Homepage: https://github.com/shang-xiaoyang/Usb-AI-call-the-tools
 

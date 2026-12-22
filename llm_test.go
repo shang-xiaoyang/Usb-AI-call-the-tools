@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,11 +40,11 @@ func TestEndpoints(t *testing.T) {
 
 func TestOpenAIStreamParse(t *testing.T) {
 	var gotAuth, gotPath, gotModel string
-	var reqBody map[string]any
+	var reqBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		gotPath = r.URL.Path
-		body, _ := io.ReadAll(r.Body)
+		body, _ := ioutil.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &reqBody)
 		gotModel, _ = reqBody["model"].(string)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -69,7 +69,7 @@ func TestOpenAIStreamParse(t *testing.T) {
 	cfg := Config{APIFmt: FormatOpenAI, BaseURL: srv.URL + "/v1", Model: "mock-model", APIKey: "sk-test", MaxTokens: 1024}
 	var text, reasoning strings.Builder
 	resp, err := StreamChat(context.Background(), cfg, "system-prompt", []ChatMessage{{Role: "user", Content: "hi"}}, []ToolSpec{
-		{Name: "run_shell", Description: "run", Parameters: map[string]any{"type": "object"}},
+		{Name: "run_shell", Description: "run", Parameters: map[string]interface{}{"type": "object"}},
 	}, StreamCallbacks{
 		OnDelta:     func(s string) { text.WriteString(s) },
 		OnReasoning: func(s string) { reasoning.WriteString(s) },
@@ -162,12 +162,12 @@ func TestAnthropicMessagesConversion(t *testing.T) {
 	if out[0]["role"] != "user" {
 		t.Errorf("msg0 role = %v", out[0]["role"])
 	}
-	blocks := out[1]["content"].([]map[string]any)
+	blocks := out[1]["content"].([]map[string]interface{})
 	if len(blocks) != 3 || blocks[0]["type"] != "text" || blocks[1]["type"] != "tool_use" || blocks[2]["type"] != "tool_use" {
 		t.Errorf("assistant blocks = %+v", blocks)
 	}
 	// 两个 tool 结果应合并为同一条 user 消息
-	userBlocks := out[2]["content"].([]map[string]any)
+	userBlocks := out[2]["content"].([]map[string]interface{})
 	if out[2]["role"] != "user" || len(userBlocks) != 2 {
 		t.Fatalf("tool results not merged: role=%v blocks=%+v", out[2]["role"], userBlocks)
 	}
@@ -181,7 +181,7 @@ func TestAnthropicMessagesConversion(t *testing.T) {
 
 func TestAnthropicStreamParse(t *testing.T) {
 	var gotPath, gotKey, gotVersion, gotBearer string
-	var reqBody map[string]any
+	var reqBody map[string]interface{}
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -189,7 +189,7 @@ func TestAnthropicStreamParse(t *testing.T) {
 		gotKey = r.Header.Get("x-api-key")
 		gotVersion = r.Header.Get("anthropic-version")
 		gotBearer = r.Header.Get("Authorization")
-		body, _ := io.ReadAll(r.Body)
+		body, _ := ioutil.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &reqBody)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -220,7 +220,7 @@ func TestAnthropicStreamParse(t *testing.T) {
 	cfg := Config{APIFmt: FormatAnthropic, BaseURL: srv.URL, Model: "claude-mock", APIKey: "ak-test", MaxTokens: 4096}
 	var text, reasoning strings.Builder
 	resp, err := StreamChat(context.Background(), cfg, "系统提示", []ChatMessage{{Role: "user", Content: "hi"}}, []ToolSpec{
-		{Name: "run_shell", Description: "run", Parameters: map[string]any{"type": "object"}},
+		{Name: "run_shell", Description: "run", Parameters: map[string]interface{}{"type": "object"}},
 	}, StreamCallbacks{
 		OnDelta:     func(s string) { text.WriteString(s) },
 		OnReasoning: func(s string) { reasoning.WriteString(s) },
@@ -242,11 +242,11 @@ func TestAnthropicStreamParse(t *testing.T) {
 	if reqBody["max_tokens"].(float64) != 4096 {
 		t.Errorf("max_tokens = %v", reqBody["max_tokens"])
 	}
-	tools, ok := reqBody["tools"].([]any)
+	tools, ok := reqBody["tools"].([]interface{})
 	if !ok || len(tools) != 1 {
 		t.Fatalf("tools = %v", reqBody["tools"])
 	}
-	firstTool := tools[0].(map[string]any)
+	firstTool := tools[0].(map[string]interface{})
 	if firstTool["name"] != "run_shell" || firstTool["input_schema"] == nil {
 		t.Errorf("tool spec = %+v", firstTool)
 	}

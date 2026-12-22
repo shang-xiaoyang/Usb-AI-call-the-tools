@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	"io/ioutil"
 	"os"
 	"os/exec"
 	"os/user"
@@ -37,36 +37,36 @@ type RunEnv struct {
 type Tool struct {
 	Name        string
 	Description string
-	Parameters  map[string]any
+	Parameters  map[string]interface{}
 	Kind        string
-	Run         func(ctx context.Context, args map[string]any, env *RunEnv) (string, error)
+	Run         func(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error)
 }
 
 // ---------------------------------------------------------------------------
 // JSON Schema 小工具
 // ---------------------------------------------------------------------------
 
-func objSchema(props map[string]any, required ...string) map[string]any {
-	s := map[string]any{"type": "object", "properties": props}
+func objSchema(props map[string]interface{}, required ...string) map[string]interface{} {
+	s := map[string]interface{}{"type": "object", "properties": props}
 	if len(required) > 0 {
 		s["required"] = required
 	}
 	return s
 }
 
-func strProp(desc string) map[string]any {
-	return map[string]any{"type": "string", "description": desc}
+func strProp(desc string) map[string]interface{} {
+	return map[string]interface{}{"type": "string", "description": desc}
 }
 
-func intProp(desc string) map[string]any {
-	return map[string]any{"type": "integer", "description": desc}
+func intProp(desc string) map[string]interface{} {
+	return map[string]interface{}{"type": "integer", "description": desc}
 }
 
-func boolProp(desc string) map[string]any {
-	return map[string]any{"type": "boolean", "description": desc}
+func boolProp(desc string) map[string]interface{} {
+	return map[string]interface{}{"type": "boolean", "description": desc}
 }
 
-func argString(args map[string]any, key string) string {
+func argString(args map[string]interface{}, key string) string {
 	v, ok := args[key]
 	if !ok || v == nil {
 		return ""
@@ -77,7 +77,7 @@ func argString(args map[string]any, key string) string {
 	return fmt.Sprintf("%v", v)
 }
 
-func argInt(args map[string]any, key string, def int) int {
+func argInt(args map[string]interface{}, key string, def int) int {
 	v, ok := args[key]
 	if !ok || v == nil {
 		return def
@@ -101,7 +101,7 @@ func argInt(args map[string]any, key string, def int) int {
 	return def
 }
 
-func argBool(args map[string]any, key string, def bool) bool {
+func argBool(args map[string]interface{}, key string, def bool) bool {
 	v, ok := args[key]
 	if !ok || v == nil {
 		return def
@@ -127,14 +127,14 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "get_system_info",
 			Description: "获取当前 Linux 系统的整体信息：发行版、内核、架构、主机名、当前用户、CPU、内存、系统负载、磁盘使用、时间。只读操作，排查问题时的第一步。",
-			Parameters:  objSchema(map[string]any{}),
+			Parameters:  objSchema(map[string]interface{}{}),
 			Kind:        "read",
 			Run:         toolSystemInfo,
 		},
 		{
 			Name:        "run_shell",
 			Description: "在目标机器上用 bash 执行一条非交互式 shell 命令，返回退出码和合并后的输出（stdout+stderr，过长会截断）。不要执行 vim/top/less 等需要交互终端的程序；查看日志/进程/服务/网络优先用对应的专用只读工具。是否允许执行取决于当前权限模式，必要时用户会在界面弹窗确认。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"command":     strProp("要执行的完整 bash 命令，必须是非交互式的（例如加 --no-pager、-n 参数）"),
 				"cwd":         strProp("可选，命令的工作目录；默认使用程序当前目录"),
 				"timeout_sec": intProp("可选，超时秒数（1-300），默认 60"),
@@ -145,7 +145,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "read_file",
 			Description: "读取指定文本文件的内容（带行号），支持从指定行开始并限制行数。适合查看配置文件、应用日志片段。大文件请用 offset/limit 分段读取，或配合 run_shell 里的 grep/tail。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"path":   strProp("文件路径（绝对路径，或相对于当前工作目录；支持 ~/）"),
 				"offset": intProp("可选，起始行号（从 1 开始），默认 1"),
 				"limit":  intProp("可选，最多读取的行数（1-1000），默认 300"),
@@ -156,7 +156,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "write_file",
 			Description: "创建或覆盖写入一个文本文件（会按需创建父目录）。修改系统配置前建议先用 run_shell 备份原文件。需要写权限，在只读模式下会被拒绝，在询问/自主模式下需要用户确认。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"path":    strProp("要写入的文件路径"),
 				"content": strProp("完整的文件内容"),
 				"reason":  strProp("可选，本次写入的简短原因说明"),
@@ -167,7 +167,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "list_dir",
 			Description: "列出目录内容（类型、大小、名称）。只读操作。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"path":        strProp("目录路径；默认当前工作目录"),
 				"show_hidden": boolProp("可选，是否显示以 . 开头的隐藏项，默认 false"),
 			}),
@@ -177,7 +177,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "search_files",
 			Description: "在指定目录下递归搜索文本文件内容（正则表达式，逐行匹配），可按文件名通配符过滤。适合在配置目录或日志目录里查找关键字。只读操作，会自动跳过 .git/node_modules、二进制文件以及超大文件。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"path":        strProp("要搜索的目录或文件路径"),
 				"query":       strProp("要匹配的正则表达式（RE2 语法）"),
 				"filename":    strProp("可选，文件名通配符，如 *.conf 或 nginx*"),
@@ -190,7 +190,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "get_processes",
 			Description: "查看当前占用资源最多的进程列表（PID、父 PID、用户、状态、CPU%、内存%、RSS、运行时长、命令）。只读操作。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"sort_by": strProp("可选，排序依据：cpu 或 mem，默认 cpu"),
 				"limit":   intProp("可选，返回条数（1-100），默认 25"),
 				"filter":  strProp("可选，只显示命令行中包含该关键字的进程"),
@@ -201,14 +201,14 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "get_network_info",
 			Description: "查看网络配置与状态：网卡地址、路由表、DNS 配置、监听端口、代理环境变量。只读操作，适合排查断网、DNS、端口占用问题。",
-			Parameters:  objSchema(map[string]any{}),
+			Parameters:  objSchema(map[string]interface{}{}),
 			Kind:        "read",
 			Run:         toolNetworkInfo,
 		},
 		{
 			Name:        "get_services",
 			Description: "查看 systemd 服务状态：失败的单元列表以及正在运行的服务列表。只读操作，适合排查服务起不来、开机自启异常。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"filter": strProp("可选，只显示名称或描述中包含该关键字的服务"),
 			}),
 			Kind: "read",
@@ -217,7 +217,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "get_logs",
 			Description: "读取系统日志：source=journal 读取 systemd journal（可指定 unit 与 since，例如 since='10 minutes ago'）；source=dmesg 读取内核环形缓冲区（适合排查硬件/驱动/磁盘错误）；source=file 读取指定日志文件的最后若干行。只读操作。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"source": strProp("日志来源：journal（默认）、dmesg 或 file"),
 				"lines":  intProp("可选，返回最后多少行（1-500），默认 80"),
 				"unit":   strProp("可选，systemd 服务名，例如 NetworkManager 或 nginx（仅 journal 有效）"),
@@ -230,7 +230,7 @@ func toolRegistry() []*Tool {
 		{
 			Name:        "write_report",
 			Description: "把一份 Markdown 诊断报告保存到 U 盘的 data/reports/ 目录。当用户明确要求生成报告，或完成一次较完整的排查时调用。内容应包含：问题现象、排查过程与关键证据、根因分析、处理措施、后续建议。",
-			Parameters: objSchema(map[string]any{
+			Parameters: objSchema(map[string]interface{}{
 				"title":   strProp("报告标题，例如：网络无法连接排查报告"),
 				"content": strProp("报告正文（Markdown 格式）"),
 			}, "title", "content"),
@@ -448,7 +448,7 @@ func runShell(parent context.Context, command, cwd string, timeout time.Duration
 // ---------------------------------------------------------------------------
 
 func readOSRelease() string {
-	data, err := os.ReadFile("/etc/os-release")
+	data, err := ioutil.ReadFile("/etc/os-release")
 	if err != nil {
 		return "未知系统"
 	}
@@ -458,8 +458,8 @@ func readOSRelease() string {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if k, v, ok := strings.Cut(line, "="); ok {
-			vals[k] = strings.Trim(v, `"'`)
+		if i := strings.Index(line, "="); i > 0 {
+			vals[line[:i]] = strings.Trim(line[i+1:], `"'`)
 		}
 	}
 	if p := vals["PRETTY_NAME"]; p != "" {
@@ -499,7 +499,7 @@ func formatDuration(seconds float64) string {
 	return fmt.Sprintf("%d 分钟", mins)
 }
 
-func toolSystemInfo(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolSystemInfo(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	var sb strings.Builder
 	hostname, _ := os.Hostname()
 	fmt.Fprintf(&sb, "主机名: %s\n", hostname)
@@ -522,7 +522,7 @@ func toolSystemInfo(ctx context.Context, args map[string]any, env *RunEnv) (stri
 	fmt.Fprintf(&sb, "CPU 架构: %s\n", runtime.GOARCH)
 	fmt.Fprintf(&sb, "当前时间: %s\n", time.Now().Format("2006-01-02 15:04:05 MST"))
 
-	if data, err := os.ReadFile("/proc/uptime"); err == nil {
+	if data, err := ioutil.ReadFile("/proc/uptime"); err == nil {
 		fields := strings.Fields(string(data))
 		if len(fields) > 0 {
 			if up, err := strconv.ParseFloat(fields[0], 64); err == nil {
@@ -530,7 +530,7 @@ func toolSystemInfo(ctx context.Context, args map[string]any, env *RunEnv) (stri
 			}
 		}
 	}
-	if data, err := os.ReadFile("/proc/loadavg"); err == nil {
+	if data, err := ioutil.ReadFile("/proc/loadavg"); err == nil {
 		fields := strings.Fields(string(data))
 		if len(fields) >= 3 {
 			fmt.Fprintf(&sb, "系统负载(1/5/15分钟): %s %s %s\n", fields[0], fields[1], fields[2])
@@ -544,8 +544,8 @@ func toolSystemInfo(ctx context.Context, args map[string]any, env *RunEnv) (stri
 		for sc.Scan() {
 			line := sc.Text()
 			if strings.HasPrefix(line, "model name") || strings.HasPrefix(line, "Hardware") || strings.HasPrefix(line, "Model") {
-				if _, v, ok := strings.Cut(line, ":"); ok {
-					cpuModel = strings.TrimSpace(v)
+				if i := strings.Index(line, ":"); i >= 0 {
+					cpuModel = strings.TrimSpace(line[i+1:])
 					break
 				}
 			}
@@ -558,7 +558,7 @@ func toolSystemInfo(ctx context.Context, args map[string]any, env *RunEnv) (stri
 	fmt.Fprintf(&sb, "CPU: %s（逻辑核心数 %d）\n", cpuModel, runtime.NumCPU())
 
 	// 内存
-	if data, err := os.ReadFile("/proc/meminfo"); err == nil {
+	if data, err := ioutil.ReadFile("/proc/meminfo"); err == nil {
 		mem := map[string]int64{}
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
@@ -599,7 +599,7 @@ func toolSystemInfo(ctx context.Context, args map[string]any, env *RunEnv) (stri
 // run_shell
 // ---------------------------------------------------------------------------
 
-func toolRunShell(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolRunShell(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	command := strings.TrimSpace(argString(args, "command"))
 	if command == "" {
 		return "", errors.New("缺少 command 参数")
@@ -636,7 +636,7 @@ func toolRunShell(ctx context.Context, args map[string]any, env *RunEnv) (string
 // read_file / write_file / list_dir
 // ---------------------------------------------------------------------------
 
-func toolReadFile(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolReadFile(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	rawPath := strings.TrimSpace(argString(args, "path"))
 	if rawPath == "" {
 		return "", errors.New("缺少 path 参数")
@@ -655,7 +655,7 @@ func toolReadFile(ctx context.Context, args map[string]any, env *RunEnv) (string
 		return "", fmt.Errorf("%s 是目录，请使用 list_dir", path)
 	}
 	if st.Mode()&os.ModeType != 0 && !st.Mode().IsRegular() {
-		return fmt.Sprintf("文件: %s\n类型: 特殊文件（%s），大小 %d 字节，不按文本读取。", path, st.Mode().Type(), st.Size()), nil
+		return fmt.Sprintf("文件: %s\n类型: 特殊文件（%s），大小 %d 字节，不按文本读取。", path, fileModeType(st.Mode()), st.Size()), nil
 	}
 	if st.Size() > 20*1024*1024 {
 		return "", fmt.Errorf("文件过大（%.1f MB），请使用 run_shell 配合 head/tail/grep 分段查看", float64(st.Size())/1024/1024)
@@ -724,7 +724,7 @@ func toolReadFile(ctx context.Context, args map[string]any, env *RunEnv) (string
 	return out, nil
 }
 
-func toolWriteFile(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolWriteFile(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	rawPath := strings.TrimSpace(argString(args, "path"))
 	if rawPath == "" {
 		return "", errors.New("缺少 path 参数")
@@ -745,19 +745,19 @@ func toolWriteFile(ctx context.Context, args map[string]any, env *RunEnv) (strin
 	if st, err := os.Stat(path); err == nil {
 		perm = st.Mode().Perm()
 	}
-	if err := os.WriteFile(path, []byte(contentStr), perm); err != nil {
+	if err := ioutil.WriteFile(path, []byte(contentStr), perm); err != nil {
 		return "", fmt.Errorf("写入失败: %s", friendlyFileErr(err))
 	}
 	return fmt.Sprintf("已写入文件: %s（%d 字节）", path, len(contentStr)), nil
 }
 
-func toolListDir(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolListDir(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	rawPath := strings.TrimSpace(argString(args, "path"))
 	path := env.WorkDir
 	if rawPath != "" {
 		path = expandPath(rawPath, env.WorkDir)
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := ioutil.ReadDir(path)
 	if err != nil {
 		return "", fmt.Errorf("无法列出目录 %s：%s", path, friendlyFileErr(err))
 	}
@@ -774,18 +774,14 @@ func toolListDir(ctx context.Context, args map[string]any, env *RunEnv) (string,
 		if len(lines) >= limit {
 			continue
 		}
-		info, _ := e.Info()
 		kind := "-"
 		size := int64(0)
 		if e.IsDir() {
 			kind = "d"
-		} else if e.Type()&os.ModeSymlink != 0 {
-			kind = "l"
-		}
-		if info != nil {
-			size = info.Size()
-			if e.IsDir() {
-				size = 0
+		} else {
+			size = e.Size()
+			if e.Mode()&os.ModeSymlink != 0 {
+				kind = "l"
 			}
 		}
 		suffix := ""
@@ -793,7 +789,7 @@ func toolListDir(ctx context.Context, args map[string]any, env *RunEnv) (string,
 			suffix = "/"
 		}
 		display := name
-		if e.Type()&os.ModeSymlink != 0 {
+		if e.Mode()&os.ModeSymlink != 0 {
 			if target, err := os.Readlink(filepath.Join(path, name)); err == nil {
 				display = name + " -> " + target
 			}
@@ -820,7 +816,7 @@ func toolListDir(ctx context.Context, args map[string]any, env *RunEnv) (string,
 
 var errStopWalk = errors.New("stop walk")
 
-func toolSearchFiles(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolSearchFiles(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	rawPath := strings.TrimSpace(argString(args, "path"))
 	query := argString(args, "query")
 	if rawPath == "" {
@@ -860,15 +856,14 @@ func toolSearchFiles(ctx context.Context, args map[string]any, env *RunEnv) (str
 
 	var results []string
 	hitLimit := false
-	searchFile := func(path string, info fs.DirEntry) {
-		if info.Type()&os.ModeSymlink != 0 || info.IsDir() {
+	searchFile := func(path string, info os.FileInfo) {
+		if info == nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			return
 		}
-		fileInfo, err := info.Info()
-		if err != nil || !fileInfo.Mode().IsRegular() {
+		if !info.Mode().IsRegular() {
 			return
 		}
-		if fileInfo.Size() > 2*1024*1024 {
+		if info.Size() > 2*1024*1024 {
 			return
 		}
 		if nameGlob != "" {
@@ -915,9 +910,9 @@ func toolSearchFiles(ctx context.Context, args map[string]any, env *RunEnv) (str
 	}
 
 	if !st.IsDir() {
-		searchFile(root, fs.FileInfoToDirEntry(st))
+		searchFile(root, st)
 	} else {
-		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
+		_ = filepath.Walk(root, func(path string, d os.FileInfo, werr error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -966,7 +961,7 @@ func toolSearchFiles(ctx context.Context, args map[string]any, env *RunEnv) (str
 // get_processes
 // ---------------------------------------------------------------------------
 
-func toolGetProcesses(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolGetProcesses(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	sortBy := strings.ToLower(strings.TrimSpace(argString(args, "sort_by")))
 	if sortBy != "mem" {
 		sortBy = "cpu"
@@ -1018,7 +1013,7 @@ func toolGetProcesses(ctx context.Context, args map[string]any, env *RunEnv) (st
 	if count == 0 {
 		sb.WriteString("（没有匹配的进程）\n")
 	}
-	if load, err := os.ReadFile("/proc/loadavg"); err == nil {
+	if load, err := ioutil.ReadFile("/proc/loadavg"); err == nil {
 		fields := strings.Fields(string(load))
 		if len(fields) >= 3 {
 			fmt.Fprintf(&sb, "\n系统负载(1/5/15分钟): %s %s %s\n", fields[0], fields[1], fields[2])
@@ -1031,7 +1026,7 @@ func toolGetProcesses(ctx context.Context, args map[string]any, env *RunEnv) (st
 // get_network_info
 // ---------------------------------------------------------------------------
 
-func toolNetworkInfo(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolNetworkInfo(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	var sb strings.Builder
 	addSection := func(title, cmd string, cmdArgs ...string) {
 		out, err := runSimple(ctx, 6*time.Second, 5000, cmd, cmdArgs...)
@@ -1053,7 +1048,7 @@ func toolNetworkInfo(ctx context.Context, args map[string]any, env *RunEnv) (str
 	addSection("监听端口", "ss", "-tulnp")
 
 	sb.WriteString("\n## DNS 配置（/etc/resolv.conf）\n")
-	if data, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+	if data, err := ioutil.ReadFile("/etc/resolv.conf"); err == nil {
 		var lines []string
 		for _, line := range strings.Split(string(data), "\n") {
 			t := strings.TrimSpace(line)
@@ -1089,7 +1084,7 @@ func toolNetworkInfo(ctx context.Context, args map[string]any, env *RunEnv) (str
 // get_services
 // ---------------------------------------------------------------------------
 
-func toolGetServices(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolGetServices(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return "未找到 systemctl：当前系统可能不是 systemd 系统（如容器或 SysVinit）。可尝试用 list_dir 查看 /etc/init.d/ 或使用 run_shell 查看其他服务管理器。", nil
 	}
@@ -1205,7 +1200,7 @@ func minInt(a, b int) int {
 	return b
 }
 
-func toolGetLogs(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolGetLogs(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	source := strings.ToLower(strings.TrimSpace(argString(args, "source")))
 	if source == "" {
 		source = "journal"
@@ -1297,7 +1292,7 @@ func sanitizeFilePart(s string) string {
 	return out
 }
 
-func toolWriteReport(ctx context.Context, args map[string]any, env *RunEnv) (string, error) {
+func toolWriteReport(ctx context.Context, args map[string]interface{}, env *RunEnv) (string, error) {
 	title := strings.TrimSpace(argString(args, "title"))
 	content := argString(args, "content")
 	if title == "" {
@@ -1325,7 +1320,7 @@ func toolWriteReport(ctx context.Context, args map[string]any, env *RunEnv) (str
 	if !strings.HasSuffix(content, "\n") {
 		sb.WriteString("\n")
 	}
-	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
+	if err := ioutil.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
 		return "", fmt.Errorf("保存报告失败: %s", friendlyFileErr(err))
 	}
 	return fmt.Sprintf("报告已保存到 U 盘: %s", path), nil

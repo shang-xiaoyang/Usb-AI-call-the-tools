@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,9 +38,9 @@ type ChatMessage struct {
 
 // ToolSpec 是发送给模型的工具声明。
 type ToolSpec struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Parameters  map[string]any `json:"parameters"`
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	Parameters  map[string]interface{} `json:"parameters"`
 }
 
 type Usage struct {
@@ -252,28 +253,28 @@ func StreamChat(ctx context.Context, cfg Config, system string, msgs []ChatMessa
 // OpenAI 兼容格式 (/chat/completions)
 // ---------------------------------------------------------------------------
 
-func openAIMessages(system string, msgs []ChatMessage) []map[string]any {
-	out := make([]map[string]any, 0, len(msgs)+1)
+func openAIMessages(system string, msgs []ChatMessage) []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(msgs)+1)
 	if system != "" {
-		out = append(out, map[string]any{"role": "system", "content": system})
+		out = append(out, map[string]interface{}{"role": "system", "content": system})
 	}
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			out = append(out, map[string]any{"role": "user", "content": m.Content})
+			out = append(out, map[string]interface{}{"role": "user", "content": m.Content})
 		case "assistant":
-			item := map[string]any{"role": "assistant", "content": m.Content}
+			item := map[string]interface{}{"role": "assistant", "content": m.Content}
 			if len(m.ToolCalls) > 0 {
-				tcs := make([]map[string]any, 0, len(m.ToolCalls))
+				tcs := make([]map[string]interface{}, 0, len(m.ToolCalls))
 				for _, tc := range m.ToolCalls {
 					args := tc.Arguments
 					if strings.TrimSpace(args) == "" {
 						args = "{}"
 					}
-					tcs = append(tcs, map[string]any{
+					tcs = append(tcs, map[string]interface{}{
 						"id":   tc.ID,
 						"type": "function",
-						"function": map[string]any{
+						"function": map[string]interface{}{
 							"name":      tc.Name,
 							"arguments": args,
 						},
@@ -283,7 +284,7 @@ func openAIMessages(system string, msgs []ChatMessage) []map[string]any {
 			}
 			out = append(out, item)
 		case "tool":
-			out = append(out, map[string]any{
+			out = append(out, map[string]interface{}{
 				"role":         "tool",
 				"tool_call_id": m.ToolCallID,
 				"content":      m.Content,
@@ -294,21 +295,21 @@ func openAIMessages(system string, msgs []ChatMessage) []map[string]any {
 }
 
 func streamOpenAI(ctx context.Context, client *http.Client, cfg Config, system string, msgs []ChatMessage, tools []ToolSpec, cb StreamCallbacks) (*LLMResponse, error) {
-	payload := map[string]any{
+	payload := map[string]interface{}{
 		"model":    cfg.Model,
 		"messages": openAIMessages(system, msgs),
 		"stream":   true,
 	}
 	if len(tools) > 0 {
-		ts := make([]map[string]any, 0, len(tools))
+		ts := make([]map[string]interface{}, 0, len(tools))
 		for _, t := range tools {
 			params := t.Parameters
 			if params == nil {
-				params = map[string]any{"type": "object", "properties": map[string]any{}}
+				params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
 			}
-			ts = append(ts, map[string]any{
+			ts = append(ts, map[string]interface{}{
 				"type": "function",
-				"function": map[string]any{
+				"function": map[string]interface{}{
 					"name":        t.Name,
 					"description": t.Description,
 					"parameters":  params,
@@ -336,13 +337,13 @@ func streamOpenAI(ctx context.Context, client *http.Client, cfg Config, system s
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
+		errBody, _ := ioutil.ReadAll(io.LimitReader(resp.Body, 32*1024))
 		return nil, errors.New(extractAPIError(errBody, resp.StatusCode))
 	}
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") && !strings.Contains(ct, "event-stream") {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		raw, _ := ioutil.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		return parseOpenAINonStream(raw, cb)
 	}
 
@@ -582,13 +583,13 @@ func friendlyTransportError(ctx context.Context, err error) error {
 // Anthropic Messages 格式 (/v1/messages)
 // ---------------------------------------------------------------------------
 
-func anthropicMessages(msgs []ChatMessage) []map[string]any {
+func anthropicMessages(msgs []ChatMessage) []map[string]interface{} {
 	type roleMsg struct {
 		role  string
-		parts []map[string]any
+		parts []map[string]interface{}
 	}
 	out := make([]*roleMsg, 0, len(msgs))
-	add := func(role string, blocks ...map[string]any) {
+	add := func(role string, blocks ...map[string]interface{}) {
 		if len(blocks) == 0 {
 			return
 		}
@@ -604,27 +605,27 @@ func anthropicMessages(msgs []ChatMessage) []map[string]any {
 			if m.Content == "" {
 				continue
 			}
-			add("user", map[string]any{"type": "text", "text": m.Content})
+			add("user", map[string]interface{}{"type": "text", "text": m.Content})
 		case "assistant":
-			blocks := make([]map[string]any, 0, len(m.ToolCalls)+1)
+			blocks := make([]map[string]interface{}, 0, len(m.ToolCalls)+1)
 			if strings.TrimSpace(m.Content) != "" {
-				blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
+				blocks = append(blocks, map[string]interface{}{"type": "text", "text": m.Content})
 			}
 			for _, tc := range m.ToolCalls {
-				input := map[string]any{}
+				input := map[string]interface{}{}
 				if raw := strings.TrimSpace(tc.Arguments); raw != "" {
-					var parsed any
+					var parsed interface{}
 					if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
-						if obj, ok := parsed.(map[string]any); ok {
+						if obj, ok := parsed.(map[string]interface{}); ok {
 							input = obj
 						} else {
-							input = map[string]any{"value": parsed}
+							input = map[string]interface{}{"value": parsed}
 						}
 					} else {
-						input = map[string]any{"_raw_arguments": raw}
+						input = map[string]interface{}{"_raw_arguments": raw}
 					}
 				}
-				blocks = append(blocks, map[string]any{
+				blocks = append(blocks, map[string]interface{}{
 					"type":  "tool_use",
 					"id":    tc.ID,
 					"name":  tc.Name,
@@ -640,16 +641,16 @@ func anthropicMessages(msgs []ChatMessage) []map[string]any {
 			if content == "" {
 				content = "（无输出）"
 			}
-			add("user", map[string]any{
+			add("user", map[string]interface{}{
 				"type":        "tool_result",
 				"tool_use_id": m.ToolCallID,
 				"content":     content,
 			})
 		}
 	}
-	res := make([]map[string]any, 0, len(out))
+	res := make([]map[string]interface{}, 0, len(out))
 	for _, rm := range out {
-		res = append(res, map[string]any{"role": rm.role, "content": rm.parts})
+		res = append(res, map[string]interface{}{"role": rm.role, "content": rm.parts})
 	}
 	return res
 }
@@ -659,7 +660,7 @@ func streamAnthropic(ctx context.Context, client *http.Client, cfg Config, syste
 	if maxTokens <= 0 {
 		maxTokens = 8192
 	}
-	payload := map[string]any{
+	payload := map[string]interface{}{
 		"model":      cfg.Model,
 		"max_tokens": maxTokens,
 		"messages":   anthropicMessages(msgs),
@@ -669,13 +670,13 @@ func streamAnthropic(ctx context.Context, client *http.Client, cfg Config, syste
 		payload["system"] = system
 	}
 	if len(tools) > 0 {
-		ts := make([]map[string]any, 0, len(tools))
+		ts := make([]map[string]interface{}, 0, len(tools))
 		for _, t := range tools {
 			params := t.Parameters
 			if params == nil {
-				params = map[string]any{"type": "object", "properties": map[string]any{}}
+				params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
 			}
-			ts = append(ts, map[string]any{
+			ts = append(ts, map[string]interface{}{
 				"name":         t.Name,
 				"description":  t.Description,
 				"input_schema": params,
@@ -702,13 +703,13 @@ func streamAnthropic(ctx context.Context, client *http.Client, cfg Config, syste
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
+		errBody, _ := ioutil.ReadAll(io.LimitReader(resp.Body, 32*1024))
 		return nil, errors.New(extractAPIError(errBody, resp.StatusCode))
 	}
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") && !strings.Contains(ct, "event-stream") {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		raw, _ := ioutil.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		return parseAnthropicNonStream(raw, cb)
 	}
 
@@ -951,9 +952,9 @@ func TestConnection(cfg Config) (reply string, latencyMs int64, err error) {
 		OnDelta: func(s string) { sb.WriteString(s) },
 	})
 	if err != nil {
-		return "", time.Since(start).Milliseconds(), err
+		return "", durationMillis(time.Since(start)), err
 	}
-	latencyMs = time.Since(start).Milliseconds()
+	latencyMs = durationMillis(time.Since(start))
 	text := strings.TrimSpace(resp.Content)
 	if text == "" {
 		text = "(模型返回了空内容)"
@@ -988,7 +989,7 @@ func FetchModels(cfg Config) ([]string, error) {
 		return nil, friendlyTransportError(ctx, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, _ := ioutil.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.New(extractAPIError(body, resp.StatusCode))
 	}

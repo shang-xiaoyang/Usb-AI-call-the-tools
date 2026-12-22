@@ -60,7 +60,7 @@ type toolOutcome struct {
 }
 
 // decidePermission 根据权限模式、工具类型与参数决定：允许 / 需要确认 / 拒绝。
-func decidePermission(mode string, tool *Tool, args map[string]any) permDecision {
+func decidePermission(mode string, tool *Tool, args map[string]interface{}) permDecision {
 	switch tool.Kind {
 	case "read", "report":
 		return permDecision{Allow: true}
@@ -156,8 +156,8 @@ func decidePermission(mode string, tool *Tool, args map[string]any) permDecision
 
 func (a *App) executeToolCall(ctx context.Context, env *RunEnv, toolMap map[string]*Tool, tc ToolCall, emit func(Event)) toolOutcome {
 	start := time.Now()
-	elapsed := func() int64 { return time.Since(start).Milliseconds() }
-	args := map[string]any{}
+	elapsed := func() int64 { return durationMillis(time.Since(start)) }
+	args := map[string]interface{}{}
 	raw := strings.TrimSpace(tc.Arguments)
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &args); err != nil {
@@ -167,7 +167,7 @@ func (a *App) executeToolCall(ctx context.Context, env *RunEnv, toolMap map[stri
 		}
 	}
 	if args == nil {
-		args = map[string]any{}
+		args = map[string]interface{}{}
 	}
 	tool := toolMap[tc.Name]
 	if tool == nil {
@@ -270,7 +270,7 @@ func (a *App) runAgent(ctx context.Context, s *Session, env *RunEnv, emit func(E
 			Role:      "assistant",
 			Content:   resp.Content,
 			Reasoning: resp.Reasoning,
-			TS:        time.Now().UnixMilli(),
+			TS:        nowMillis(),
 		}
 		for _, tc := range resp.ToolCalls {
 			if strings.TrimSpace(tc.Name) == "" {
@@ -310,7 +310,7 @@ func (a *App) runAgent(ctx context.Context, s *Session, env *RunEnv, emit func(E
 				ToolCallID: tc.ID,
 				Name:       tc.Name,
 				Content:    outcome.Output,
-				TS:         time.Now().UnixMilli(),
+				TS:         nowMillis(),
 			}
 			if err := a.appendMessage(s, toolMsg); err != nil {
 				return err

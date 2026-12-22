@@ -9,7 +9,7 @@
 - **四种权限模式**：只读诊断 / 询问模式 / 自主模式 / 完全访问；危险操作交互确认，灾难性命令任何模式下强制拦截，所有工具调用写入审计日志。
 - **上下文落在 U 盘**：配置、会话 JSONL、Markdown 诊断报告、审计日志都写在程序目录（单文件版为脚本旁的 `.usb-ai-agent/`），支持断电/拔盘后恢复最近记录。
 
-当前版本：`v0.1.4`
+当前版本：`v0.1.5`
 
 ## 目录
 
@@ -75,10 +75,10 @@
 
 Go 官方工具链（截至 Go 1.24）只支持 `linux/loong64`，**不包含申威 `sw_64` 后端**，因此无法在本机直接交叉编译 sw64 版本。启动脚本、桌面窗口启动器和单文件自解压逻辑已经预留了 `sw_64/sw64/sunway` 架构识别，只需提供可执行的申威二进制即可合入：
 
-1. 在申威机器/打包平台上，用平台提供的 Go 编译器（Go 版本 ≥ 1.18，建议 1.22+；若支持 `GOARCH=sw64` 或对应申威移植版）执行：
+1. 在申威机器/打包平台上，用平台提供的 Go 编译器（Go 版本 ≥ 1.13；若支持 `GOARCH=sw64` 或对应申威移植版）执行：
    ```bash
    CGO_ENABLED=0 GOOS=linux go build -trimpath -tags netgo \
-     -ldflags "-s -w -X main.version=0.1.4" -o usb-ai-agent-linux-sw64 .
+     -ldflags "-s -w -X main.version=0.1.5" -o usb-ai-agent-linux-sw64 .
    ```
    若平台只有 `gccgo`，请提供 `gccgo --version` 与可用的 Go 版本，我们评估/适配后给出编译命令。
 2. 将得到的 `usb-ai-agent-linux-sw64` 放到项目 `prebuilt/usb-ai-agent-linux-sw64`，或执行 `SW64_BIN=/path/to/usb-ai-agent-linux-sw64 ./build.sh`；构建脚本会把它和 amd64/arm64/loong64 一起打进 `dist/usb-ai-agent.sh`。
@@ -405,7 +405,7 @@ python3 dev/mockllm.py --port 18080
 
 ### 环境要求
 
-- Go **1.18+**（`go.mod` 已放宽到 1.18 以兼容较老的平台工具链；推荐使用 Go 1.22+ 构建，本次发行包使用 Go 1.24 编译；目标机器无需安装 Go）
+- Go **1.13+**（`go.mod` 为 `go 1.13`，已使用 Go 1.13.15 与 Go 1.24 实测编译和 Debian 打包；可直接使用麒麟 V10 SP1 的 `golang-go 2:1.13~1` 构建；目标机器无需安装 Go）
 - 交叉编译 Linux amd64 / arm64 / loong64 静态二进制（sw64 通过 `prebuilt/` 或 `SW64_BIN` 注入）；打包 `desktop_app.py`、`app/` 等
 
 ### 常用命令
@@ -469,7 +469,7 @@ dist/
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
-sudo apt install debhelper golang-go dpkg-dev   # golang-go 需 >= 1.18
+sudo apt install debhelper golang-go dpkg-dev   # golang-go 需 >= 1.13（SP1 自带 2:1.13~1 即可）
 # 可选桌面运行时依赖（Recommends，不装也能使用 CLI / 网页模式）：
 # sudo apt install python3 python3-gi gir1.2-gtk-3.0 libwebkit2gtk-4.1-0
 
@@ -482,7 +482,7 @@ dpkg-buildpackage -S -us -uc
 
 打包要点：
 
-- **Build-Depends**：`debhelper (>= 11)`、`golang-go (>= 1.18~)`；平台若使用不同 Go 包名/版本（如 `golang-1.19-go`），请相应调整 `debian/control`。
+- **Build-Depends**：`debhelper (>= 11)`、`golang-go (>= 1.13~)`；SP1 的 `2:1.13~1` 满足要求；平台若使用不同 Go 包名/版本请相应调整 `debian/control`。
 - `debian/rules` 在原生架构下直接调用平台 `go build`（不强制 `GOARCH`，兼容申威等移植工具链）；交叉构建时按 Debian 架构传入 `GOARCH`。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -513,6 +513,7 @@ dpkg-buildpackage -S -us -uc
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
 | `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、desktop、man 等） |
+| `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 交叉编译、收集运行文件、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |
 | `*_test.go` | Go 单元测试与端到端测试（agent、LLM、CLI、工具、权限、shell 分类等） |

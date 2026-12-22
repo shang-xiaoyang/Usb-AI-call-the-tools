@@ -3,13 +3,13 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"os"
+	"io/ioutil"
 	"strings"
 	"testing"
 )
 
 func TestCLISettingsWizard(t *testing.T) {
-	home := t.TempDir()
+	home := testTempDir(t)
 	app, err := NewApp(home, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestCLISettingsWizard(t *testing.T) {
 }
 
 func TestCLISettingsWizardCustomProvider(t *testing.T) {
-	home := t.TempDir()
+	home := testTempDir(t)
 	app, err := NewApp(home, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestCLIConfirmApprove(t *testing.T) {
 			t.Errorf("approve output missing %q:\n%s", want, got)
 		}
 	}
-	auditBytes, _ := os.ReadFile(app.auditPath())
+	auditBytes, _ := ioutil.ReadFile(app.auditPath())
 	if !strings.Contains(string(auditBytes), `"decision":"approved"`) {
 		t.Errorf("audit missing approved: %s", auditBytes)
 	}
