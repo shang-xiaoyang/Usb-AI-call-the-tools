@@ -1,0 +1,639 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// App 持有配置、活动任务与确认通道等全局状态。
+type App struct {
+	home    string
+	workDir string
+	version string
+
+	cfgMu      sync.RWMutex
+	cfg        Config
+	cfgWarning string
+
+	runMu  sync.Mutex
+	active *runState
+
+	confirmMu sync.Mutex
+	confirms  map[string]chan bool
+}
+
+type runState struct {
+	cancel    context.CancelFunc
+	sessionID string
+	started   time.Time
+}
+
+func NewApp(home, version string) (*App, error) {
+	absHome, err := filepath.Abs(home)
+	if err != nil {
+		absHome = home
+	}
+	if err := os.MkdirAll(absHome, 0o755); err != nil {
+		return nil, fmt.Errorf("无法创建数据目录 %s: %w", absHome, err)
+	}
+	a := &App{
+		home:     absHome,
+		version:  version,
+		confirms: map[string]chan bool{},
+	}
+	a.workDir, _ = os.Getwd()
+	cfg, _, loadErr := loadConfig(absHome)
+	a.cfg = cfg
+	if loadErr != nil {
+		a.cfgWarning = loadErr.Error()
+	}
+	if err := a.ensureDataDirs(); err != nil {
+		return nil, fmt.Errorf("无法初始化数据目录: %w", err)
+	}
+	return a, nil
+}
+
+func (a *App) getConfig() Config {
+	a.cfgMu.RLock()
+	defer a.cfgMu.RUnlock()
+	return a.cfg
+}
+
+func (a *App) getWarning() string {
+	a.cfgMu.RLock()
+	defer a.cfgMu.RUnlock()
+	return a.cfgWarning
+}
+
+// setConfig 校验并保存配置（界面点击“保存”时调用）。
+func (a *App) setConfig(cfg Config) (Config, error) {
+	cfg.normalize()
+	if err := cfg.validateForChat(); err != nil {
+		return Config{}, err
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	if err := saveConfig(a.home, cfg); err != nil {
+		return Config{}, fmt.Errorf("保存配置失败: %w", err)
+	}
+	a.cfg = cfg
+	a.cfgWarning = ""
+	return cfg, nil
+}
+
+// setMode 仅切换权限模式并持久化。
+func (a *App) setMode(mode string) (Config, error) {
+	if !validMode(mode) {
+		return Config{}, errors.New("无效的权限模式")
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	cfg := a.cfg
+	cfg.PermissionMode = mode
+	cfg.normalize()
+	if err := saveConfig(a.home, cfg); err != nil {
+		return Config{}, fmt.Errorf("保存配置失败: %w", err)
+	}
+	a.cfg = cfg
+	return cfg, nil
+}
+
+// setTheme 仅切换界面主题并持久化。
+func (a *App) setTheme(theme string) (Config, error) {
+	theme = strings.ToLower(strings.TrimSpace(theme))
+	if !validTheme(theme) {
+		return Config{}, errors.New("无效的主题（可选 dark / light）")
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	cfg := a.cfg
+	cfg.Theme = theme
+	cfg.normalize()
+	if err := saveConfig(a.home, cfg); err != nil {
+		return Config{}, fmt.Errorf("保存配置失败: %w", err)
+	}
+	a.cfg = cfg
+	return cfg, nil
+}
+
+func (a *App) beginRun(sessionID string, cancel context.CancelFunc) (*runState, error) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if a.active != nil {
+		return nil, errors.New("当前已有任务正在执行，请先等待完成或点击“停止”")
+	}
+	rs := &runState{cancel: cancel, sessionID: sessionID, started: time.Now()}
+	a.active = rs
+	return rs, nil
+}
+
+func (a *App) endRun(rs *runState) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if a.active == rs {
+		a.active = nil
+	}
+}
+
+func (a *App) stopRun() bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if a.active != nil {
+		a.active.cancel()
+		return true
+	}
+	return false
+}
+
+func (a *App) isRunning() bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.active != nil
+}
+
+func (a *App) askConfirm(ctx context.Context, emit func(Event), req ConfirmRequest) bool {
+	id := "cfm_" + randomHex(8)
+	ch := make(chan bool, 1)
+	a.confirmMu.Lock()
+	a.confirms[id] = ch
+	a.confirmMu.Unlock()
+	defer func() {
+		a.confirmMu.Lock()
+		delete(a.confirms, id)
+		a.confirmMu.Unlock()
+	}()
+	emit(Event{
+		Type:       "confirm_request",
+		ConfirmID:  id,
+		ToolCallID: req.ToolCallID,
+		Tool:       req.Tool,
+		Summary:    req.Summary,
+		Details:    req.Details,
+		Level:      req.Level,
+	})
+	timer := time.NewTimer(10 * time.Minute)
+	defer timer.Stop()
+	approved := false
+	select {
+	case approved = <-ch:
+	case <-ctx.Done():
+		approved = false
+	case <-timer.C:
+		approved = false
+	}
+	emit(Event{Type: "confirm_resolved", ConfirmID: id, Approved: &approved})
+	return approved
+}
+
+func (a *App) resolveConfirm(id string, approved bool) bool {
+	a.confirmMu.Lock()
+	ch, ok := a.confirms[id]
+	a.confirmMu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- approved:
+	default:
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// HTTP 路由
+// ---------------------------------------------------------------------------
+
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/providers", a.handleProviders)
+	mux.HandleFunc("/api/config", a.handleConfig)
+	mux.HandleFunc("/api/mode", a.handleMode)
+	mux.HandleFunc("/api/theme", a.handleTheme)
+	mux.HandleFunc("/api/test", a.handleTest)
+	mux.HandleFunc("/api/models", a.handleModels)
+	mux.HandleFunc("/api/sessions", a.handleSessions)
+	mux.HandleFunc("/api/sessions/", a.handleSessionGet)
+	mux.HandleFunc("/api/chat", a.handleChat)
+	mux.HandleFunc("/api/confirm", a.handleConfirm)
+	mux.HandleFunc("/api/stop", a.handleStop)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("/", a.handleStatic)
+	return a.withHeaders(mux)
+}
+
+func (a *App) withHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+	if ct := strings.ToLower(r.Header.Get("Content-Type")); ct != "" && !strings.HasPrefix(ct, "application/json") {
+		return errors.New("Content-Type 必须是 application/json")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(dst); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return fmt.Errorf("请求体过大（上限 %d MB）", maxBytes/1024/1024)
+		}
+		if errors.Is(err, io.EOF) {
+			return errors.New("请求体为空")
+		}
+		return fmt.Errorf("请求 JSON 解析失败: %v", err)
+	}
+	return nil
+}
+
+func (a *App) configResponse(cfg Config) map[string]any {
+	return map[string]any{
+		"config": cfg,
+		"meta": map[string]any{
+			"home":       a.home,
+			"dataDir":    filepath.Join(a.home, "data"),
+			"configPath": configPath(a.home),
+			"workDir":    a.workDir,
+			"version":    a.version,
+			"platform":   runtime.GOOS + "/" + runtime.GOARCH,
+			"needsSetup": cfg.needsSetup(),
+			"running":    a.isRunning(),
+			"warning":    a.getWarning(),
+		},
+	}
+}
+
+func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if p == "" || p == "." {
+		p = "index.html"
+	}
+	if strings.Contains(p, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	var ct string
+	switch path.Ext(p) {
+	case ".html":
+		ct = "text/html; charset=utf-8"
+	case ".css":
+		ct = "text/css; charset=utf-8"
+	case ".js":
+		ct = "text/javascript; charset=utf-8"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	data, err := fs.ReadFile(webContent, p)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+func (a *App) handleProviders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"providers": providerPresets()})
+}
+
+func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, a.configResponse(a.getConfig()))
+	case http.MethodPost:
+		var cfg Config
+		if err := decodeJSON(w, r, &cfg, 1<<20); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if strings.TrimSpace(cfg.BaseURL) == "" {
+			writeErr(w, http.StatusBadRequest, "请填写 API 地址（Base URL）")
+			return
+		}
+		if strings.TrimSpace(cfg.Model) == "" {
+			writeErr(w, http.StatusBadRequest, "请填写模型名称")
+			return
+		}
+		saved, err := a.setConfig(cfg)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, a.configResponse(saved))
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET/POST")
+	}
+}
+
+func (a *App) handleMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg, err := a.setMode(req.Mode)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, a.configResponse(cfg))
+}
+
+func (a *App) handleTheme(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		Theme string `json:"theme"`
+	}
+	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg, err := a.setTheme(req.Theme)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, a.configResponse(cfg))
+}
+
+func (a *App) handleTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var cfg Config
+	if err := decodeJSON(w, r, &cfg, 1<<20); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg.normalize()
+	reply, latencyMs, err := TestConnection(cfg)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reply": reply, "latencyMs": latencyMs, "message": "连接成功"})
+}
+
+func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var cfg Config
+	if err := decodeJSON(w, r, &cfg, 1<<20); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg.normalize()
+	models, err := FetchModels(cfg)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": models})
+}
+
+func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
+		return
+	}
+	list, err := a.listSessions()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取会话列表失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
+}
+
+func (a *App) handleSessionGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	id = strings.Trim(id, "/")
+	if id == "" || strings.Contains(id, "/") {
+		writeErr(w, http.StatusBadRequest, "缺少会话 ID")
+		return
+	}
+	s, err := a.loadSession(id)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "会话不存在")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "读取会话失败: "+err.Error())
+		return
+	}
+	if s.Messages == nil {
+		s.Messages = []ChatMessage{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"session": map[string]any{
+			"id":        s.ID,
+			"title":     s.Title,
+			"createdAt": s.CreatedAt,
+			"messages":  s.Messages,
+		},
+	})
+}
+
+func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		SessionID string `json:"sessionId"`
+		Message   string `json:"message"`
+	}
+	if err := decodeJSON(w, r, &req, 4<<20); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	msg := strings.TrimSpace(req.Message)
+	if msg == "" {
+		writeErr(w, http.StatusBadRequest, "消息不能为空")
+		return
+	}
+	cfg := a.getConfig()
+	if err := cfg.validateForChat(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	flusher, canFlush := w.(http.Flusher)
+	if !canFlush {
+		writeErr(w, http.StatusInternalServerError, "当前连接不支持流式输出")
+		return
+	}
+	if a.isRunning() {
+		writeErr(w, http.StatusConflict, "当前已有任务正在执行，请先等待完成或点击“停止”")
+		return
+	}
+
+	var session *Session
+	created := false
+	if strings.TrimSpace(req.SessionID) != "" {
+		loaded, err := a.loadSession(strings.TrimSpace(req.SessionID))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeErr(w, http.StatusNotFound, "会话不存在")
+				return
+			}
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		session = loaded
+	} else {
+		createdSess, err := a.newSession(msg)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		session = createdSess
+		created = true
+	}
+
+	userMsg := ChatMessage{Role: "user", Content: msg, TS: time.Now().UnixMilli()}
+	if err := a.appendMessage(session, userMsg); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	runCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	rs, err := a.beginRun(session.ID, cancel)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer a.endRun(rs)
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	send := func(ev Event) {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, b)
+		flusher.Flush()
+	}
+
+	if created {
+		send(Event{Type: "session", SessionID: session.ID, Title: session.Title})
+	}
+
+	env := &RunEnv{
+		App:            a,
+		SessionID:      session.ID,
+		PermissionMode: cfg.PermissionMode,
+		Config:         cfg,
+		WorkDir:        a.workDir,
+	}
+	runErr := a.runAgent(runCtx, session, env, send)
+	if runErr != nil {
+		if r.Context().Err() != nil {
+			// 浏览器主动断开，无需再写
+			return
+		}
+		errMsg := runErr.Error()
+		if errors.Is(runErr, context.Canceled) {
+			errMsg = "已停止当前任务"
+		}
+		send(Event{Type: "error", Error: errMsg})
+	}
+	send(Event{Type: "done", SessionID: session.ID})
+}
+
+func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		ID       string `json:"id"`
+		Approved bool   `json:"approved"`
+	}
+	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.ID == "" {
+		writeErr(w, http.StatusBadRequest, "缺少确认请求 ID")
+		return
+	}
+	if !a.resolveConfirm(req.ID, req.Approved) {
+		writeErr(w, http.StatusNotFound, "确认请求不存在或已过期")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	stopped := a.stopRun()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stopped": stopped})
+}

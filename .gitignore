@@ -1,0 +1,8 @@
+dist/
+bin/
+devhome/
+*.test
+*.out
+/usb-ai-agent
+config.json
+/data/

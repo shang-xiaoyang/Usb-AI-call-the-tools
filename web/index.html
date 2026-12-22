@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>U盘 AI 诊断助手</title>
+  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.1 8.6 7.5 10 4.4-1.4 7.5-5.4 7.5-10V5.4L12 2.5Z"/>
+            <path d="m8.6 11.6 2.3 2.3 4.5-4.6"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">U盘 AI 诊断助手</div>
+          <div class="brand-sub">Portable Rescue Agent</div>
+        </div>
+      </div>
+
+      <button class="new-chat-btn" id="newChatBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>新对话</span>
+      </button>
+
+      <div class="sidebar-label">历史会话</div>
+      <div class="session-list" id="sessionList"></div>
+
+      <div class="sidebar-footer">
+        <div class="storage-info" id="storageInfo" title=""></div>
+        <button class="settings-btn" id="settingsBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1Z"/></svg>
+          <span>接口与模型设置</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn mobile-only" id="menuBtn" type="button" aria-label="打开侧边栏">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <div class="chat-heading">
+          <div class="chat-title" id="chatTitle">新对话</div>
+          <div class="chat-sub" id="chatSub">Linux 现场排查 · 会话与审计自动保存到 U 盘</div>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-btn theme-toggle" id="themeToggleBtn" type="button" title="切换到浅色主题" aria-label="切换界面主题">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>
+          </button>
+          <button class="model-badge" id="modelBadge" type="button" title="点击修改接口与模型设置">
+            <span class="dot"></span><span id="modelBadgeText">未配置</span>
+          </button>
+          <label class="mode-picker" title="权限模式">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
+            <select id="modeSelect" aria-label="权限模式">
+              <option value="readonly">只读诊断</option>
+              <option value="ask">询问模式</option>
+              <option value="auto">自主模式</option>
+              <option value="full">完全访问</option>
+            </select>
+          </label>
+        </div>
+      </header>
+      <div class="mode-banner" id="modeBanner"></div>
+
+      <section class="messages" id="messages" aria-live="polite"></section>
+
+      <footer class="composer-wrap">
+        <div class="composer">
+          <textarea id="input" rows="1" placeholder="描述你遇到的问题，例如：这台机器连不上网了，帮我排查一下…"></textarea>
+          <button class="send-btn" id="sendBtn" type="button" title="发送 (Enter)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10.5 13.5"/><path d="m21 3-6.8 18-3.7-7.5L3 9.8 21 3Z"/></svg>
+            <span>发送</span>
+          </button>
+          <button class="stop-btn" id="stopBtn" type="button" title="停止当前任务" hidden>
+            <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            <span>停止</span>
+          </button>
+        </div>
+        <div class="composer-hint">Enter 发送 · Shift+Enter 换行 · 会话记录、报告与审计日志自动写入 U 盘的 data/ 目录</div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="settingsTitle">接口与模型设置</h2>
+          <p class="modal-sub" id="setupHint" hidden>首次使用：填写 API 地址与 Key 即可开始。所有配置会保存在 U 盘的 config.json 中。</p>
+        </div>
+        <button class="icon-btn" id="settingsCloseBtn" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label for="providerSelect">服务商预设</label>
+          <select id="providerSelect"></select>
+          <div class="form-note" id="providerNote"></div>
+        </div>
+        <div class="form-grid">
+          <div class="form-row">
+            <label for="apiFormatSelect">API 格式</label>
+            <select id="apiFormatSelect">
+              <option value="openai">OpenAI 兼容（/chat/completions）</option>
+              <option value="anthropic">Anthropic（/v1/messages）</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="modelInput">模型名称</label>
+            <div class="input-with-btn">
+              <input id="modelInput" list="modelList" placeholder="例如 deepseek-chat" autocomplete="off" spellcheck="false">
+              <button class="ghost-btn small" id="fetchModelsBtn" type="button">拉取模型</button>
+            </div>
+            <datalist id="modelList"></datalist>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="baseUrlInput">API 地址（Base URL）</label>
+          <input id="baseUrlInput" placeholder="例如 https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
+          <div class="form-note">OpenAI 兼容格式通常填到 <code>/v1</code>（程序会自动拼 <code>/chat/completions</code>）；Anthropic 格式填根地址即可（自动拼 <code>/v1/messages</code>）。</div>
+        </div>
+        <div class="form-row">
+          <label for="apiKeyInput">API Key</label>
+          <div class="input-with-btn">
+            <input id="apiKeyInput" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+            <button class="ghost-btn small" id="toggleKeyBtn" type="button">显示</button>
+          </div>
+          <div class="form-note">Key 会保存在 U 盘的 config.json（权限 600）。U 盘可能遗失，建议使用单独的、设置限额的 Key。</div>
+        </div>
+        <div class="form-row theme-row">
+          <label for="themeSelect">界面主题</label>
+          <select id="themeSelect">
+            <option value="dark">深色（默认）</option>
+            <option value="light">浅色背景</option>
+          </select>
+          <div class="form-note">也可以点击右上角的太阳 / 月亮按钮快速切换，选择后立即预览；保存后下次启动自动沿用。</div>
+        </div>
+        <details class="advanced">
+          <summary>高级设置</summary>
+          <div class="form-grid">
+            <div class="form-row">
+              <label for="proxyInput">代理地址（可选）</label>
+              <input id="proxyInput" placeholder="http://127.0.0.1:7890" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="form-row">
+              <label for="requestTimeoutInput">请求超时（秒）</label>
+              <input id="requestTimeoutInput" type="number" min="10" max="1800" step="1">
+            </div>
+            <div class="form-row">
+              <label for="shellTimeoutInput">命令默认超时（秒）</label>
+              <input id="shellTimeoutInput" type="number" min="1" max="300" step="1">
+            </div>
+            <div class="form-row">
+              <label for="maxRoundsInput">最大工具调用轮数</label>
+              <input id="maxRoundsInput" type="number" min="1" max="100" step="1">
+            </div>
+            <div class="form-row">
+              <label for="maxOutputInput">工具输出上限（字符）</label>
+              <input id="maxOutputInput" type="number" min="1000" max="100000" step="1000">
+            </div>
+            <div class="form-row">
+              <label for="contextBudgetInput">上下文预算（字符）</label>
+              <input id="contextBudgetInput" type="number" min="4000" max="2000000" step="10000">
+            </div>
+            <div class="form-row">
+              <label for="maxTokensInput">最大输出 tokens（Anthropic）</label>
+              <input id="maxTokensInput" type="number" min="256" max="65536" step="256">
+            </div>
+            <div class="form-row checkbox-row">
+              <label class="checkbox-label"><input id="skipTlsInput" type="checkbox"> 跳过 TLS 证书校验（仅内网自签名网关）</label>
+            </div>
+          </div>
+        </details>
+        <div class="test-row">
+          <button class="ghost-btn" id="testBtn" type="button">测试连接</button>
+          <div class="test-result" id="testResult"></div>
+        </div>
+        <div class="settings-meta" id="settingsMeta"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" id="settingsCancelBtn" type="button">取消</button>
+        <button class="primary-btn" id="settingsSaveBtn" type="button">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 操作确认弹窗 -->
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-head">
+        <div class="confirm-head-left">
+          <span class="confirm-level" id="confirmLevel">需要确认</span>
+          <h2 id="confirmTitle">需要确认操作</h2>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="confirm-summary" id="confirmSummary"></div>
+        <pre class="confirm-details" id="confirmDetails"></pre>
+        <p class="form-note" id="confirmHint">请核对以上内容。允许后程序会在目标机器上执行该操作；拒绝则模型会收到拒绝结果。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" id="confirmDenyBtn" type="button">拒绝</button>
+        <button class="primary-btn" id="confirmApproveBtn" type="button">允许执行</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
