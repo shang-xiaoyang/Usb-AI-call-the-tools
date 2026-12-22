@@ -18,3 +18,9 @@ debian/tmp/
 # Python
 __pycache__/
 *.pyc
+
+# Go build cache during Debian package build
+debian/.gocache/
+debian/.gohome/
+debian/.gopath/
+debian/.gotmp/

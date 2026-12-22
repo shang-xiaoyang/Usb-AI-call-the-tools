@@ -3,10 +3,17 @@ export DH_VERBOSE = 1
 export CGO_ENABLED = 0
 export GO111MODULE = on
 
-VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.4)
+VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.5)
 GO ?= go
 DEB_HOST_ARCH ?= $(shell dpkg-architecture -qDEB_HOST_ARCH)
 DEB_BUILD_ARCH ?= $(shell dpkg-architecture -qDEB_BUILD_ARCH)
+
+# sbuild/chroot 中 HOME 指向 /sbuild-nonexistent，Go 默认会把 build cache
+# 放到 $HOME/.cache/go-build 导致 permission denied；改用包目录内的可写目录。
+GO_BUILD_HOME := $(CURDIR)/debian/.gohome
+GO_BUILD_CACHE := $(CURDIR)/debian/.gocache
+GO_BUILD_PATH := $(CURDIR)/debian/.gopath
+GO_BUILD_TMP := $(CURDIR)/debian/.gotmp
 
 LAUNCH_ARCH := $(shell dpkg-architecture -qDEB_HOST_ARCH | sed -e 's/^loongarch64$$/loong64/' -e 's/^sw_64$$/sw64/')
 
@@ -20,14 +27,17 @@ GOARCH_ARG := $(if $(filter $(DEB_BUILD_ARCH),$(DEB_HOST_ARCH)),,GOARCH=$(if $(f
 override_dh_auto_configure:
 
 override_dh_auto_build:
-	@command -v $(GO) >/dev/null 2>&1 || { echo "错误：找不到 Go 编译器（需要 Go 1.18+）" >&2; exit 1; }
-	$(GOARCH_ARG) CGO_ENABLED=0 GOOS=linux $(GO) build -trimpath -tags netgo \
+	@command -v $(GO) >/dev/null 2>&1 || { echo "错误：找不到 Go 编译器（需要 Go 1.13+）" >&2; exit 1; }
+	@mkdir -p $(GO_BUILD_HOME) $(GO_BUILD_CACHE) $(GO_BUILD_PATH) $(GO_BUILD_TMP)
+	HOME=$(GO_BUILD_HOME) GOCACHE=$(GO_BUILD_CACHE) GOPATH=$(GO_BUILD_PATH) TMPDIR=$(GO_BUILD_TMP) \
+	  $(GOARCH_ARG) CGO_ENABLED=0 GOOS=linux $(GO) build -trimpath -tags netgo \
 	  -ldflags "-s -w -X main.version=$(VERSION)" -o usb-ai-agent .
 
 override_dh_auto_test:
 
 override_dh_auto_clean:
 	rm -f usb-ai-agent
+	rm -rf $(GO_BUILD_HOME) $(GO_BUILD_CACHE) $(GO_BUILD_PATH) $(GO_BUILD_TMP)
 
 override_dh_auto_install:
 	install -d $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/bin
