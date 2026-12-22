@@ -48,6 +48,8 @@
     settingsModels: [],
     settingsEditingId: null,
     activeModelId: null,
+    settingsSnapshot: '',
+    settingsDirty: false,
     actionConfirmHandler: null,
   };
 
@@ -2409,6 +2411,96 @@
     }
   }
 
+  function isLocalBaseUrl(baseUrl) {
+    try {
+      const host = new URL(String(baseUrl || '').trim()).hostname.toLowerCase();
+      return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]' || host === '0.0.0.0';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function updateFetchModelsButton() {
+    const btn = $('fetchModelsBtn');
+    if (!btn) return;
+    const count = (state.fetchedModels || []).length;
+    btn.textContent = count ? `模型列表 (${count})` : '拉取模型';
+    btn.title = count ? '展开或收起已拉取的模型列表' : '从当前接口拉取可用模型列表';
+  }
+
+  function closeModelPicker() {
+    const picker = $('modelPicker');
+    if (picker) picker.hidden = true;
+    const input = $('modelInput');
+    if (input) input.setAttribute('aria-expanded', 'false');
+  }
+
+  function resetFetchedModels() {
+    state.fetchedModels = [];
+    closeModelPicker();
+    updateFetchModelsButton();
+    if ($('providerSelect')) setModelList(providerModels($('providerSelect').value));
+  }
+
+  function renderModelPicker(query) {
+    const list = $('modelPickerList');
+    const empty = $('modelPickerEmpty');
+    const summary = $('modelPickerSummary');
+    if (!list || !empty || !summary) return;
+    const all = state.fetchedModels || [];
+    const q = String(query || '').trim().toLowerCase();
+    const filtered = q ? all.filter((m) => m.toLowerCase().indexOf(q) >= 0) : all;
+    summary.textContent = q
+      ? `已拉取 ${all.length} 个模型 · 匹配 ${filtered.length} 个`
+      : `已拉取 ${all.length} 个模型 · 点击选择`;
+    list.innerHTML = '';
+    const current = $('modelInput').value.trim();
+    for (const model of filtered) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'model-picker-item' + (model === current ? ' active' : '');
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', model === current ? 'true' : 'false');
+      item.title = model;
+      const name = document.createElement('span');
+      name.className = 'model-picker-item-name';
+      name.textContent = model;
+      item.appendChild(name);
+      if (model === current) {
+        const check = document.createElement('span');
+        check.className = 'model-picker-item-check';
+        check.textContent = '✓';
+        item.appendChild(check);
+      }
+      item.addEventListener('click', () => {
+        $('modelInput').value = model;
+        applyModelDefaults(true);
+        setTestResult('', '');
+        syncEditingModelCard();
+        closeModelPicker();
+        $('modelInput').focus();
+      });
+      list.appendChild(item);
+    }
+    empty.hidden = filtered.length > 0;
+    list.hidden = filtered.length === 0;
+  }
+
+  function openModelPicker() {
+    if (!state.fetchedModels || !state.fetchedModels.length) return;
+    const picker = $('modelPicker');
+    if (!picker) return;
+    picker.hidden = false;
+    const input = $('modelInput');
+    if (input) input.setAttribute('aria-expanded', 'true');
+    const filter = $('modelFilterInput');
+    if (filter) filter.value = '';
+    renderModelPicker('');
+    setTimeout(() => {
+      if (filter && !picker.hidden) filter.focus();
+    }, 20);
+  }
+
   function updateProviderNote(providerId, selected) {
     const note = $('providerNote');
     note.innerHTML = '';
@@ -2426,8 +2518,8 @@
       a.rel = 'noopener noreferrer';
       a.textContent = '获取 API Key ↗';
       note.appendChild(a);
-      if (selected) note.appendChild(document.createTextNode('（已清空上方的 Key，请填写该服务商的 Key）'));
     }
+    if (selected) note.appendChild(document.createTextNode('（已清空上方的 Key，请填写该服务商的 Key）'));
   }
 
   function normalizeTheme(theme) {
@@ -2534,8 +2626,7 @@
     const defaults = modelDefaultsFor(providerId, m.model || '');
     $('contextWindowInput').value = (m.contextWindow > 0) ? m.contextWindow : defaults.contextWindow;
     $('maxTokensInput').value = (m.maxTokens > 0) ? m.maxTokens : defaults.maxOutputTokens;
-    state.fetchedModels = [];
-    setModelList(providerModels(providerId));
+    resetFetchedModels();
     updateProviderNote(providerId, false);
     updateModelDefaultsHint();
     setTestResult('', '');
@@ -2563,6 +2654,42 @@
     renderModelCards();
   }
 
+  function syncEditingModelCard() {
+    if (!state.settingsEditingId) return;
+    commitSettingsFormToModel();
+    renderModelCards();
+  }
+
+  function updateSettingsDirty() {
+    const modal = $('settingsModal');
+    const hint = $('settingsDirtyHint');
+    if (!modal || modal.hidden || !state.settingsSnapshot) {
+      state.settingsDirty = false;
+      if (hint) hint.hidden = true;
+      return;
+    }
+    commitSettingsFormToModel();
+    const current = JSON.stringify(collectFormConfig(false));
+    state.settingsDirty = current !== state.settingsSnapshot;
+    if (hint) hint.hidden = !state.settingsDirty;
+  }
+
+  function duplicateSettingsModel(id) {
+    const src = settingsModelById(id);
+    if (!src) return;
+    commitSettingsFormToModel();
+    const copy = cloneModelProfile(src);
+    copy.id = generateModelId();
+    const baseName = src.name ? src.name : (src.model || '模型');
+    copy.name = baseName + ' 副本';
+    const idx = state.settingsModels.findIndex((item) => item.id === id);
+    state.settingsModels.splice(idx >= 0 ? idx + 1 : state.settingsModels.length, 0, copy);
+    loadSettingsModelToForm(copy.id);
+    renderModelCards();
+    toast('已复制模型配置，修改后点击“保存设置”生效');
+    setTimeout(() => $('profileNameInput').focus(), 30);
+  }
+
   function renderModelCards() {
     const box = $('modelCards');
     if (!box) return;
@@ -2580,12 +2707,22 @@
       nameEl.className = 'model-card-name';
       nameEl.textContent = profileDisplayName(m);
       head.appendChild(nameEl);
+      const badges = document.createElement('div');
+      badges.className = 'model-card-badges';
+      if (m.baseUrl && !m.apiKey && !isLocalBaseUrl(m.baseUrl)) {
+        const missing = document.createElement('span');
+        missing.className = 'model-card-warning';
+        missing.textContent = '未填 Key';
+        missing.title = '远程接口尚未填写 API Key';
+        badges.appendChild(missing);
+      }
       if (m.id === state.activeModelId) {
         const badge = document.createElement('span');
         badge.className = 'model-card-active';
         badge.textContent = '使用中';
-        head.appendChild(badge);
+        badges.appendChild(badge);
       }
+      if (badges.children.length) head.appendChild(badges);
 
       const sub = document.createElement('div');
       sub.className = 'model-card-sub';
@@ -2604,12 +2741,22 @@
       useBtn.type = 'button';
       useBtn.className = 'ghost-btn small';
       useBtn.textContent = m.id === state.activeModelId ? '当前使用中' : '设为当前';
+      useBtn.title = m.id === state.activeModelId ? '保存后仍为当前模型' : '保存设置后生效，也可在窗口右上角模型菜单立即切换';
       useBtn.disabled = m.id === state.activeModelId;
       useBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         commitSettingsFormToModel();
         state.activeModelId = m.id;
         renderModelCards();
+      });
+      const dupBtn = document.createElement('button');
+      dupBtn.type = 'button';
+      dupBtn.className = 'ghost-btn small';
+      dupBtn.textContent = '复制';
+      dupBtn.title = '复制此模型配置';
+      dupBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        duplicateSettingsModel(m.id);
       });
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -2633,7 +2780,7 @@
         }
         renderModelCards();
       });
-      actions.append(useBtn, delBtn);
+      actions.append(useBtn, dupBtn, delBtn);
 
       card.append(head, sub, url, actions);
       card.addEventListener('click', () => {
@@ -2642,6 +2789,7 @@
       });
       box.appendChild(card);
     }
+    if (state.settingsSnapshot && !$('settingsModal').hidden) updateSettingsDirty();
   }
 
   function addSettingsModel() {
@@ -2674,6 +2822,9 @@
 
   function openSettings(firstRun) {
     closeModelMenu();
+    state.settingsSnapshot = '';
+    state.settingsDirty = false;
+    if ($('settingsDirtyHint')) $('settingsDirtyHint').hidden = true;
     const cfg = state.cfg || {};
     if (!$('providerSelect').options.length) populateProviderSelect();
     state.settingsModels = modelProfilesFromConfig(cfg);
@@ -2715,11 +2866,27 @@
       ? `配置保存在 ${state.meta.configPath} · 版本 v${state.meta.version}（${state.meta.platform}）`
       : '';
     $('settingsModal').hidden = false;
+    state.settingsSnapshot = JSON.stringify(collectFormConfig(false));
+    updateSettingsDirty();
     setTimeout(() => $('modelInput').focus(), 40);
   }
 
-  function closeSettings() {
+  function closeSettings(force) {
+    if (!force && state.settingsDirty) {
+      openActionConfirm({
+        title: '放弃未保存的修改？',
+        message: '当前设置中有尚未保存的修改，关闭后这些修改将丢失。',
+        confirmText: '放弃修改',
+        danger: true,
+        onConfirm: () => closeSettings(true),
+      });
+      return;
+    }
+    closeModelPicker();
     $('settingsModal').hidden = true;
+    state.settingsSnapshot = '';
+    state.settingsDirty = false;
+    if ($('settingsDirtyHint')) $('settingsDirtyHint').hidden = true;
     // 关闭弹窗时放弃尚未保存的主题预览
     applyTheme((state.cfg && state.cfg.theme) || 'dark');
   }
@@ -2816,7 +2983,7 @@
     try {
       const data = await api('/api/config', { method: 'POST', body: JSON.stringify(cfg) });
       applyConfigResponse(data);
-      closeSettings();
+      closeSettings(true);
       if (!state.running) {
         renderMessages();
       }
@@ -2853,24 +3020,35 @@
     const cfg = collectFormConfig(true);
     if (!cfg.baseUrl) { toast('请先填写 API 地址', 'error'); return; }
     const btn = $('fetchModelsBtn');
-    btn.disabled = true;
-    const old = btn.textContent;
-    btn.textContent = '拉取中…';
+    const refreshBtn = $('refreshModelsBtn');
+    if (btn) btn.disabled = true;
+    if (refreshBtn) refreshBtn.disabled = true;
+    if (btn) btn.textContent = '拉取中…';
+    if (refreshBtn) refreshBtn.textContent = '拉取中…';
     try {
       const data = await api('/api/models', { method: 'POST', body: JSON.stringify(cfg) });
       if (data && data.ok && data.models && data.models.length) {
-        state.fetchedModels = data.models;
+        const sorted = data.models.map((m) => String(m)).filter(Boolean).sort((a, b) => {
+          const al = a.toLowerCase();
+          const bl = b.toLowerCase();
+          return al < bl ? -1 : (al > bl ? 1 : 0);
+        });
+        state.fetchedModels = sorted;
         const providerId = $('providerSelect').value;
         setModelList(providerModels(providerId).concat(state.fetchedModels));
-        toast(`已获取 ${data.models.length} 个模型，可在“模型名称”中输入筛选`);
+        updateFetchModelsButton();
+        openModelPicker();
+        toast(`已获取 ${sorted.length} 个模型，可在列表中筛选并选择`);
       } else {
         toast('拉取失败：' + ((data && data.error) || '接口未返回模型'), 'error');
       }
     } catch (e) {
       toast('拉取失败：' + e.message, 'error');
     } finally {
-      btn.disabled = false;
-      btn.textContent = old;
+      if (btn) btn.disabled = false;
+      if (refreshBtn) refreshBtn.disabled = false;
+      if (refreshBtn) refreshBtn.textContent = '重新拉取';
+      updateFetchModelsButton();
     }
   }
 
@@ -3106,6 +3284,13 @@
       closeContextMenu();
       const sw = $('modelSwitcher');
       if (sw && !sw.contains(e.target)) closeModelMenu();
+      const picker = $('modelPicker');
+      if (picker && !picker.hidden) {
+        const target = e.target;
+        if (!picker.contains(target) && target !== $('modelInput') && target !== $('fetchModelsBtn')) {
+          closeModelPicker();
+        }
+      }
     });
     $('messages').addEventListener('scroll', () => {
       closeContextMenu();
@@ -3225,13 +3410,57 @@
     });
 
     // 设置弹窗
-    $('settingsCloseBtn').addEventListener('click', closeSettings);
-    $('settingsCancelBtn').addEventListener('click', closeSettings);
+    $('settingsCloseBtn').addEventListener('click', () => closeSettings());
+    $('settingsCancelBtn').addEventListener('click', () => closeSettings());
     $('settingsSaveBtn').addEventListener('click', saveSettings);
     $('testBtn').addEventListener('click', testConnection);
-    $('fetchModelsBtn').addEventListener('click', fetchModels);
+    $('fetchModelsBtn').addEventListener('click', () => {
+      const picker = $('modelPicker');
+      if (state.fetchedModels.length && picker) {
+        if (picker.hidden) openModelPicker();
+        else closeModelPicker();
+        return;
+      }
+      fetchModels();
+    });
+    $('refreshModelsBtn').addEventListener('click', fetchModels);
+    $('modelPickerCloseBtn').addEventListener('click', () => {
+      closeModelPicker();
+      $('modelInput').focus();
+    });
+    $('modelFilterInput').addEventListener('input', () => renderModelPicker($('modelFilterInput').value));
+    $('modelFilterInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const first = $('modelPickerList').querySelector('.model-picker-item');
+        if (first) first.click();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModelPicker();
+        $('modelInput').focus();
+      }
+    });
     $('settingsModal').addEventListener('mousedown', (e) => {
       if (e.target === $('settingsModal')) closeSettings();
+    });
+    $('settingsModal').addEventListener('input', (e) => {
+      const id = e.target && e.target.id;
+      if (id === 'modelFilterInput') return;
+      if (id === 'profileNameInput' || id === 'modelInput' || id === 'baseUrlInput' || id === 'apiKeyInput') {
+        syncEditingModelCard();
+        return;
+      }
+      updateSettingsDirty();
+    });
+    $('settingsModal').addEventListener('change', (e) => {
+      const id = e.target && e.target.id;
+      if (id === 'modelFilterInput') return;
+      if (id === 'providerSelect' || id === 'apiFormatSelect') {
+        syncEditingModelCard();
+        return;
+      }
+      updateSettingsDirty();
     });
     $('toggleKeyBtn').addEventListener('click', () => {
       const k = $('apiKeyInput');
@@ -3239,23 +3468,33 @@
       k.type = show ? 'text' : 'password';
       $('toggleKeyBtn').textContent = show ? '隐藏' : '显示';
     });
+    ['baseUrlInput', 'apiFormatSelect', 'apiKeyInput'].forEach((id) => {
+      const handler = () => {
+        resetFetchedModels();
+        setTestResult('', '');
+      };
+      $(id).addEventListener('input', handler);
+      $(id).addEventListener('change', handler);
+    });
     $('providerSelect').addEventListener('change', () => {
       const p = providerById($('providerSelect').value);
       if (!p) return;
+      const hadKey = !!$('apiKeyInput').value.trim();
       $('apiFormatSelect').value = p.apiFormat || 'openai';
       $('baseUrlInput').value = p.baseUrl || '';
-      const models = p.models || [];
-      if (models.length) $('modelInput').value = models[0];
+      if (p.models && p.models.length) $('modelInput').value = p.models[0];
       else $('modelInput').value = '';
       $('apiKeyInput').value = '';
-      state.fetchedModels = [];
-      setModelList(models);
-      updateProviderNote(p.id, p.id !== 'custom');
+      resetFetchedModels();
+      updateProviderNote(p.id, hadKey);
       applyModelDefaults(true);
       setTestResult('', '');
     });
 
-    $('modelInput').addEventListener('change', () => applyModelDefaults(true));
+    $('modelInput').addEventListener('change', () => {
+      applyModelDefaults(true);
+      setTestResult('', '');
+    });
     $('modelInput').addEventListener('input', () => {
       const hit = lookupModelDefaults($('providerSelect').value, $('modelInput').value);
       if (hit.known) {
@@ -3263,9 +3502,12 @@
       } else {
         updateModelDefaultsHint();
       }
+      setTestResult('', '');
+      if ($('modelPicker') && !$('modelPicker').hidden) renderModelPicker($('modelFilterInput').value);
     });
     $('resetModelDefaultsBtn').addEventListener('click', () => {
       applyModelDefaults(true);
+      updateSettingsDirty();
       toast('已恢复当前模型的默认上下文与输出配置');
     });
 
@@ -3286,6 +3528,8 @@
         closeActionConfirm();
       } else if (!$('confirmModal').hidden) {
         answerConfirm(false);
+      } else if ($('modelPicker') && !$('modelPicker').hidden) {
+        closeModelPicker();
       } else if (!$('settingsModal').hidden) {
         closeSettings();
       } else {

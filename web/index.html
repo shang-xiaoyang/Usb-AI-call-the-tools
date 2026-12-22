@@ -163,10 +163,22 @@
           <div class="form-row">
             <label for="modelInput">模型名称</label>
             <div class="input-with-btn">
-              <input id="modelInput" list="modelList" placeholder="例如 deepseek-chat" autocomplete="off" spellcheck="false">
+              <input id="modelInput" list="modelList" placeholder="例如 deepseek-chat" autocomplete="off" spellcheck="false" aria-controls="modelPicker" aria-expanded="false">
               <button class="ghost-btn small" id="fetchModelsBtn" type="button">拉取模型</button>
             </div>
             <datalist id="modelList"></datalist>
+            <div class="model-picker" id="modelPicker" hidden>
+              <div class="model-picker-head">
+                <span class="model-picker-summary" id="modelPickerSummary">已拉取的模型</span>
+                <div class="model-picker-head-actions">
+                  <button class="ghost-btn small" id="refreshModelsBtn" type="button">重新拉取</button>
+                  <button class="ghost-btn small" id="modelPickerCloseBtn" type="button">收起</button>
+                </div>
+              </div>
+              <input id="modelFilterInput" type="search" placeholder="输入关键字筛选模型…" autocomplete="off" spellcheck="false" aria-label="筛选已拉取的模型">
+              <div class="model-picker-list" id="modelPickerList" role="listbox" aria-label="已拉取的模型"></div>
+              <div class="model-picker-empty" id="modelPickerEmpty" hidden>没有匹配的模型</div>
+            </div>
           </div>
         </div>
         <div class="form-row">
@@ -263,6 +275,7 @@
         <div class="settings-meta" id="settingsMeta"></div>
       </div>
       <div class="modal-foot">
+        <span class="settings-dirty-hint" id="settingsDirtyHint" hidden>有未保存的修改</span>
         <button class="ghost-btn" id="settingsCancelBtn" type="button">取消</button>
         <button class="primary-btn" id="settingsSaveBtn" type="button">保存设置</button>
       </div>

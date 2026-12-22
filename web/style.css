@@ -1367,7 +1367,17 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   font-size: 0.625rem;
 }
 .model-card-sub, .model-card-url { font-size: 0.6875rem; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.model-card-actions { display: flex; gap: 6px; margin-top: 4px; }
+.model-card-badges { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.model-card-warning {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-tint);
+  color: var(--warn);
+  font-size: 0.625rem;
+}
+.model-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .model-card-actions .ghost-btn.small { padding: 3px 8px; font-size: 0.6875rem; }
 
 .session-rename-input {
@@ -1443,11 +1453,18 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 
 .modal-foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 11px 18px 15px;
   border-top: 1px solid var(--border-soft);
   flex: 0 0 auto;
+}
+.settings-dirty-hint {
+  margin-right: auto;
+  font-size: 0.71875rem;
+  line-height: 1.4;
+  color: var(--warn);
 }
 
 .form-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; min-width: 0; }
@@ -1491,7 +1508,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .form-note a { color: var(--accent-2); text-decoration: none; }
 .form-note a:hover { text-decoration: underline; }
 
-input[type="text"], input[type="password"], input[type="number"], input:not([type]), select {
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], input:not([type]), select {
   width: 100%;
   padding: 8px 10px;
   border-radius: 8px;
@@ -1522,6 +1539,53 @@ select option { background: var(--panel); color: var(--text); }
 
 .input-with-btn { display: flex; gap: 8px; align-items: stretch; }
 .input-with-btn input { flex: 1; min-width: 0; }
+
+.model-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-3);
+}
+.model-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.model-picker-summary { font-size: 0.71875rem; color: var(--text-dim); min-width: 0; }
+.model-picker-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.model-picker-head-actions .ghost-btn.small { height: 26px; padding: 0 9px; font-size: 0.6875rem; }
+.model-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.model-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  text-align: left;
+}
+.model-picker-item:hover { background: var(--hover-2); color: var(--text); }
+.model-picker-item.active { background: var(--accent-tint); border-color: var(--accent-border-soft); color: var(--accent-text); }
+.model-picker-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-picker-item-check { flex: 0 0 auto; font-size: 0.6875rem; }
+.model-picker-empty { padding: 8px 4px; font-size: 0.71875rem; color: var(--text-mute); text-align: center; }
 
 .ghost-btn {
   padding: 8px 14px;
@@ -1670,6 +1734,9 @@ select option { background: var(--panel); color: var(--text); }
 .no-flex-gap .model-badge > * + * { margin-left: 6px; }
 .no-flex-gap .model-menu-item > * + * { margin-left: 8px; }
 .no-flex-gap .model-card-actions > * + * { margin-left: 6px; }
+.no-flex-gap .model-card-badges > * + * { margin-left: 4px; }
+.no-flex-gap .model-picker-head-actions > * + * { margin-left: 6px; }
+.no-flex-gap .model-picker-list > * + * { margin-top: 3px; }
 .no-flex-gap .msg-actions > * + * { margin-left: 4px; }
 .no-flex-gap .edit-actions > * + * { margin-left: 6px; }
 .no-flex-gap .mode-picker > * + * { margin-left: 5px; }

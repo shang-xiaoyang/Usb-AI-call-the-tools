@@ -358,6 +358,35 @@ func TestWebAssetsIncludeScrollBottomButton(t *testing.T) {
 	}
 }
 
+func TestWebAssetsIncludeModelConfigPolish(t *testing.T) {
+	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
+	checks := []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{`id="modelPicker"`, `id="modelFilterInput"`, `id="refreshModelsBtn"`, `id="modelPickerCloseBtn"`, `id="settingsDirtyHint"`}},
+		{"/app.js", []string{"renderModelPicker", "openModelPicker", "resetFetchedModels", "updateSettingsDirty", "duplicateSettingsModel", "syncEditingModelCard", "放弃未保存的修改", "未填 Key", "模型列表 ("}},
+		{"/style.css", []string{".model-picker", ".model-picker-item", ".model-card-warning", ".settings-dirty-hint"}},
+	}
+	for _, c := range checks {
+		resp, err := http.Get(ts.URL + c.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.path, err)
+		}
+		body, _ := ioutil.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s status = %d", c.path, resp.StatusCode)
+		}
+		text := string(body)
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", c.path, want)
+			}
+		}
+	}
+}
+
 func TestWebAssetsIncludeClipboardPasteBridge(t *testing.T) {
 	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
 	checks := []struct {

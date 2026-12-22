@@ -1,3 +1,18 @@
+usb-ai-agent (0.1.5-13) unstable; urgency=medium
+
+  * Polish model configuration flow: after fetching models show a visible
+    searchable picker below the model field (keyword filter, click to select,
+    Enter for first match, Esc/outside click to collapse, refresh, and a
+    toggle button); reset stale fetched models and connection test results
+    when endpoint/API format/key/selected profile changes.
+  * Add duplicate model profile action, live model card updates and a
+    "missing API Key" warning badge for remote endpoints; clarify the note
+    when switching provider clears the key (including custom provider).
+  * Track unsaved settings changes with a footer hint and confirmation before
+    discarding on Cancel/Close/backdrop/Esc; save closes without prompting.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 18:50:00 +0800
+
 usb-ai-agent (0.1.5-12) unstable; urgency=medium
 
   * Polish chat scroll-to-bottom flow: while reading history during streaming
