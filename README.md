@@ -403,7 +403,7 @@ python3 dev/mockllm.py --port 18080
 
 ### 环境要求
 
-- Go **1.22+**（仅构建时需要；目标机器无需安装 Go）
+- Go **1.18+**（`go.mod` 已放宽到 1.18 以兼容较老的平台工具链；推荐使用 Go 1.22+ 构建，本次发行包使用 Go 1.24 编译；目标机器无需安装 Go）
 - 交叉编译 Linux amd64 / arm64 / loong64 静态二进制（sw64 通过 `prebuilt/` 或 `SW64_BIN` 注入）；打包 `desktop_app.py`、`app/` 等
 
 ### 常用命令
