@@ -95,7 +95,7 @@
     const d = new Date(ms);
     const now = new Date();
     const sameDay = d.toDateString() === now.toDateString();
-    const pad = (n) => String(n).padStart(2, '0');
+    const pad = (n) => (n < 10 ? '0' : '') + n;
     if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
     if (d.getFullYear() === now.getFullYear()) return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -685,6 +685,20 @@
     }
   }
 
+  function emitSSEBlock(raw, onEvent) {
+    let evName = 'message';
+    const dataLines = [];
+    for (const line of raw.split('\n')) {
+      if (line.startsWith('event:')) evName = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^\s+/, ''));
+    }
+    if (!dataLines.length) return;
+    let payload;
+    try { payload = JSON.parse(dataLines.join('\n')); } catch (_) { return; }
+    if (!payload.type) payload.type = evName;
+    onEvent(payload);
+  }
+
   async function readSSE(body, onEvent) {
     const reader = body.getReader();
     const decoder = new TextDecoder('utf-8');
@@ -698,22 +712,56 @@
         while ((sep = buf.indexOf('\n\n')) !== -1) {
           const raw = buf.slice(0, sep);
           buf = buf.slice(sep + 2);
-          let evName = 'message';
-          const dataLines = [];
-          for (const line of raw.split('\n')) {
-            if (line.startsWith('event:')) evName = line.slice(6).trim();
-            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
-          }
-          if (!dataLines.length) continue;
-          let payload;
-          try { payload = JSON.parse(dataLines.join('\n')); } catch (_) { continue; }
-          if (!payload.type) payload.type = evName;
-          onEvent(payload);
+          emitSSEBlock(raw, onEvent);
         }
       }
     } finally {
       try { reader.releaseLock(); } catch (_) {}
     }
+  }
+
+  // WebKit 2.28（WebKit2GTK 2.28 / 4.0）等旧内核没有 Fetch 流或 AbortController 时的回退
+  function readSSEByXHR(payload, onEvent) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      state.abort = { abort: () => { try { xhr.abort(); } catch (_) {} } };
+      let offset = 0;
+      let buf = '';
+      const consume = () => {
+        const text = xhr.responseText || '';
+        if (text.length <= offset) return;
+        buf += text.slice(offset);
+        offset = text.length;
+        let sep;
+        while ((sep = buf.indexOf('\n\n')) !== -1) {
+          const raw = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          emitSSEBlock(raw, onEvent);
+        }
+      };
+      xhr.open('POST', '/api/chat', true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.onprogress = consume;
+      xhr.onload = () => {
+        try {
+          consume();
+          if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+          let msg = `请求失败（HTTP ${xhr.status}）`;
+          try {
+            const data = JSON.parse(xhr.responseText);
+            if (data && data.error) msg = data.error;
+          } catch (_) {}
+          reject(new Error(msg));
+        } catch (e) { reject(e); }
+      };
+      xhr.onerror = () => reject(new Error('网络请求失败'));
+      xhr.onabort = () => {
+        const e = new Error('已停止');
+        e.name = 'AbortError';
+        reject(e);
+      };
+      xhr.send(JSON.stringify(payload));
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -828,25 +876,45 @@
     autoResize();
     scrollToBottom(true);
 
-    const ctrl = new AbortController();
+    const payload = { sessionId: state.sessionId, message: text };
+    const canFetchStream = typeof fetch === 'function'
+      && typeof ReadableStream === 'function'
+      && typeof TextDecoder === 'function';
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     state.abort = ctrl;
 
     try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: state.sessionId, message: text }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) {
-        let msg = `请求失败（HTTP ${res.status}）`;
-        try {
-          const data = await res.json();
-          if (data && data.error) msg = data.error;
-        } catch (_) {}
-        throw new Error(msg);
+      if (!canFetchStream) {
+        await readSSEByXHR(payload, handleEvent);
+      } else {
+        const opts = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        };
+        if (ctrl) opts.signal = ctrl.signal;
+        const res = await fetch('/api/chat', opts);
+        if (!res.ok) {
+          let msg = `请求失败（HTTP ${res.status}）`;
+          try {
+            const data = await res.json();
+            if (data && data.error) msg = data.error;
+          } catch (_) {}
+          throw new Error(msg);
+        }
+        if (res.body && typeof res.body.getReader === 'function') {
+          await readSSE(res.body, handleEvent);
+        } else {
+          const all = await res.text();
+          let rest = all;
+          let sep;
+          while ((sep = rest.indexOf('\n\n')) !== -1) {
+            const raw = rest.slice(0, sep);
+            rest = rest.slice(sep + 2);
+            emitSSEBlock(raw, handleEvent);
+          }
+        }
       }
-      await readSSE(res.body, handleEvent);
     } catch (e) {
       if (e && e.name === 'AbortError') {
         toast('已停止当前任务');
@@ -1357,8 +1425,23 @@
   // 初始化
   // ---------------------------------------------------------------------------
 
+  function detectLegacyLayout() {
+    try {
+      const probe = document.createElement('div');
+      probe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;display:flex;flex-direction:column;gap:10px';
+      probe.innerHTML = '<div style="height:10px"></div><div style="height:10px"></div>';
+      document.body.appendChild(probe);
+      const supported = probe.scrollHeight >= 30;
+      if (probe.parentNode) probe.parentNode.removeChild(probe);
+      if (!supported) document.documentElement.classList.add('no-flex-gap');
+    } catch (_) {
+      document.documentElement.classList.add('no-flex-gap');
+    }
+  }
+
   async function init() {
     applyTheme(document.documentElement.dataset.theme || 'dark');
+    detectLegacyLayout();
     bindEvents();
     autoResize();
     try {

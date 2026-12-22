@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=USB AI Diagnostic Assistant
+Name[zh_CN]=U盘 AI 诊断助手
+Comment=Portable Linux AI troubleshooting assistant
+Comment[zh_CN]=U盘 Linux AI 现场排查助手
+Exec=usb-ai-agent
+Icon=usb-ai-agent
+Terminal=false
+Categories=System;Utility;Monitor;
+StartupNotify=true

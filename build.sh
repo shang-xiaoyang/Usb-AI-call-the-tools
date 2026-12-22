@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 GO_BIN="${GO:-go}"
-VERSION="$(cat VERSION 2>/dev/null || echo 0.1.3)"
+VERSION="$(cat VERSION 2>/dev/null || echo 0.1.4)"
 OUT="dist/usb-ai-agent"
 
 rm -rf "$OUT"

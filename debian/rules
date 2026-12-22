@@ -1,0 +1,51 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+export CGO_ENABLED = 0
+export GO111MODULE = on
+
+VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.4)
+GO ?= go
+DEB_HOST_ARCH ?= $(shell dpkg-architecture -qDEB_HOST_ARCH)
+DEB_BUILD_ARCH ?= $(shell dpkg-architecture -qDEB_BUILD_ARCH)
+
+LAUNCH_ARCH := $(shell dpkg-architecture -qDEB_HOST_ARCH | sed -e 's/^loongarch64$$/loong64/' -e 's/^sw_64$$/sw64/')
+
+# 原生构建时不强制 GOARCH，让平台 Go 工具链决定（尤其申威等移植工具链）；
+# 交叉构建时按 Debian 架构传入 GOARCH。
+GOARCH_ARG := $(if $(filter $(DEB_BUILD_ARCH),$(DEB_HOST_ARCH)),,GOARCH=$(if $(filter loong64 loongarch64,$(DEB_HOST_ARCH)),loong64,$(DEB_HOST_ARCH)))
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	@command -v $(GO) >/dev/null 2>&1 || { echo "错误：找不到 Go 编译器（需要 Go 1.18+）" >&2; exit 1; }
+	$(GOARCH_ARG) CGO_ENABLED=0 GOOS=linux $(GO) build -trimpath -tags netgo \
+	  -ldflags "-s -w -X main.version=$(VERSION)" -o usb-ai-agent .
+
+override_dh_auto_test:
+
+override_dh_auto_clean:
+	rm -f usb-ai-agent
+
+override_dh_auto_install:
+	install -d $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/bin
+	install -Dm755 usb-ai-agent $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-$(LAUNCH_ARCH)
+	install -Dm755 launch.sh $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/launch.sh
+	install -Dm755 desktop_app.py $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/desktop_app.py
+	rm -rf $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/app
+	cp -a app $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/app
+	chmod -R u+rwX,go+rX $(CURDIR)/debian/usb-ai-agent/usr/lib/usb-ai-agent/app
+	install -Dm755 debian/usb-ai-agent-launcher.sh $(CURDIR)/debian/usb-ai-agent/usr/bin/usb-ai-agent
+	install -Dm644 debian/usb-ai-agent.desktop $(CURDIR)/debian/usb-ai-agent/usr/share/applications/usb-ai-agent.desktop
+	install -Dm644 app/icon.png $(CURDIR)/debian/usb-ai-agent/usr/share/icons/hicolor/256x256/apps/usb-ai-agent.png
+	install -Dm644 debian/usb-ai-agent.1 $(CURDIR)/debian/usb-ai-agent/usr/share/man/man1/usb-ai-agent.1
+
+# Go 静态二进制已带 -s -w，且非常规架构下未必有对应 strip/dwz，跳过这些步骤
+override_dh_strip:
+override_dh_dwz:
+override_dh_makeshlibs:
+override_dh_shlibdeps:
+
+.PHONY: override_dh_auto_configure override_dh_auto_build override_dh_auto_test override_dh_auto_clean override_dh_auto_install override_dh_strip override_dh_dwz override_dh_makeshlibs override_dh_shlibdeps

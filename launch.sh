@@ -56,7 +56,7 @@ for arg in "$@"; do
 done
 
 BIN="$DIR/bin/usb-ai-agent-linux-$ARCH"
-HOME_DIR="$DIR"
+HOME_DIR="${USB_AGENT_HOME:-$DIR}"
 if [ ! -x "$BIN" ]; then
   # 兼容直接运行 dist/usb-ai-agent/bin/ 下的二进制
   if [ -x "$DIR/usb-ai-agent-linux-$ARCH" ]; then

@@ -141,7 +141,20 @@ def attach_font_sync(webview, WebKit2, Gtk):
     def refresh_font_vars(*_args):
         try:
             script = font_css_script(*system_font_info())
-            webview.evaluate_javascript(script, -1, None, None, None, lambda *_a: None)
+
+            def on_done(w, res, *_cbargs):
+                try:
+                    if hasattr(w, "evaluate_javascript_finish"):
+                        w.evaluate_javascript_finish(res)
+                    elif hasattr(w, "run_javascript_finish"):
+                        w.run_javascript_finish(res)
+                except Exception:
+                    pass
+
+            if hasattr(webview, "evaluate_javascript"):
+                webview.evaluate_javascript(script, -1, None, None, None, on_done)
+            else:
+                webview.run_javascript(script, None, on_done, None)
         except Exception:
             pass
 
@@ -182,6 +195,10 @@ def prepare_gi_typelibs():
     system_dirs = [
         "/usr/lib/aarch64-linux-gnu/girepository-1.0",
         "/usr/lib/x86_64-linux-gnu/girepository-1.0",
+        "/usr/lib/loongarch64-linux-gnu/girepository-1.0",
+        "/usr/lib/loong64-linux-gnu/girepository-1.0",
+        "/usr/lib/sw64-linux-gnu/girepository-1.0",
+        "/usr/lib/sw_64-linux-gnu/girepository-1.0",
         "/usr/lib64/girepository-1.0",
         "/usr/lib/girepository-1.0",
         "/usr/lib/arm-linux-gnueabihf/girepository-1.0",
@@ -190,12 +207,37 @@ def prepare_gi_typelibs():
     extra = os.environ.get("GI_TYPELIB_PATH", "")
     if extra:
         system_dirs = extra.split(os.pathsep) + system_dirs
+    # 自动发现 Debian multiarch 目录（loongarch64 / sw_64 / loong64 等）
+    for pat in ("/usr/lib/*/girepository-1.0", "/usr/lib64/girepository-1.0"):
+        for d in glob.glob(pat):
+            if d not in system_dirs:
+                system_dirs.append(d)
     for d in system_dirs:
-        if d and os.path.exists(os.path.join(d, "WebKit2-4.1.typelib")):
+        if d and (
+            os.path.exists(os.path.join(d, "WebKit2-4.1.typelib"))
+            or os.path.exists(os.path.join(d, "WebKit2-4.0.typelib"))
+        ):
             return
     bundled = os.path.join(SCRIPT_DIR, "app", "typelibs")
     if os.path.isdir(bundled):
         os.environ["GI_TYPELIB_PATH"] = bundled + ((os.pathsep + extra) if extra else "")
+
+
+def webkit_runtime_versions():
+    """按本机实际存在的 WebKitGTK 运行库排序：优先 4.1（libsoup3），兼容 4.0（libsoup2）。"""
+    try:
+        import ctypes.util
+
+        found = []
+        if ctypes.util.find_library("webkit2gtk-4.1"):
+            found.append("4.1")
+        if ctypes.util.find_library("webkit2gtk-4.0"):
+            found.append("4.0")
+        if found:
+            return found
+    except Exception:
+        pass
+    return ["4.1", "4.0"]
 
 
 def import_gui():
@@ -204,10 +246,18 @@ def import_gui():
 
         gi.require_version("Gtk", "3.0")
         gi.require_version("Gdk", "3.0")
-        gi.require_version("WebKit2", "4.1")
-        from gi.repository import Gdk, GLib, Gtk, WebKit2
+        last_exc = None
+        for ver in webkit_runtime_versions():
+            try:
+                gi.require_version("WebKit2", ver)
+                from gi.repository import Gdk, GLib, Gtk, WebKit2
 
-        return gi, Gtk, Gdk, GLib, WebKit2
+                return gi, Gtk, Gdk, GLib, WebKit2
+            except Exception as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("未找到可用的 WebKit2GTK 运行库")
     except Exception as exc:  # ValueError: namespace missing / ImportError: libs missing
         log("当前环境无法加载 GTK/WebKit2：%s" % exc)
         return None
@@ -241,7 +291,7 @@ class ServerProcess:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
-                text=True,
+                universal_newlines=True,
                 bufsize=1,
                 preexec_fn=set_pdeathsig,
             )
@@ -420,7 +470,11 @@ def main():
     # 窗口底色与应用主题保持一致，避免加载/缩放时露出白底或黑底造成闪烁感
     try:
         provider = Gtk.CssProvider()
-        provider.load_from_data(("window { background-color: %s; }" % bg_hex).encode("utf-8"))
+        css = "window { background-color: %s; }" % bg_hex
+        try:
+            provider.load_from_data(css.encode("utf-8"))
+        except TypeError:
+            provider.load_from_data(css)
         win.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         win._usb_agent_bg_provider = provider
     except Exception:
@@ -431,14 +485,27 @@ def main():
     refresh_font_vars = attach_font_sync(webview, WebKit2, Gtk)
     try:
         settings = webview.get_settings()
-        settings.set_property("enable-developer-extras", True)
-        settings.set_property("enable-smooth-scrolling", True)
-        settings.set_property("enable-page-cache", False)
+        for prop, val in (
+            ("enable-developer-extras", True),
+            ("enable-smooth-scrolling", True),
+            ("enable-page-cache", False),
+        ):
+            try:
+                settings.set_property(prop, val)
+            except Exception:
+                pass
         if not os.environ.get("USB_AI_AGENT_ENABLE_GPU"):
             # 软件渲染：不使用硬件加速合成 / WebGL / 加速画布，彻底规避白块与闪烁
-            settings.set_property("hardware-acceleration-policy", WebKit2.HardwareAccelerationPolicy.NEVER)
-            settings.set_property("enable-webgl", False)
-            settings.set_property("enable-accelerated-2d-canvas", False)
+            # WebKit2GTK 2.28（4.0）没有 HardwareAccelerationPolicy，低版本逐项忽略
+            try:
+                settings.set_property("hardware-acceleration-policy", WebKit2.HardwareAccelerationPolicy.NEVER)
+            except Exception:
+                pass
+            for prop in ("enable-webgl", "enable-accelerated-2d-canvas"):
+                try:
+                    settings.set_property(prop, False)
+                except Exception:
+                    pass
     except Exception:
         pass
     try:

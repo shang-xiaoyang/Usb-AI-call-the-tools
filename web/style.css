@@ -528,6 +528,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   flex-direction: column;
   align-items: center;
   text-align: center;
+  padding: 16px 12px 12px;
   padding: clamp(8px, 2.5vh, 24px) 12px 12px;
 }
 .empty-logo {
@@ -548,6 +549,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .suggestion-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: 10px;
   gap: 10px;
   width: 100%;
   max-width: 560px;
@@ -933,6 +935,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 
 .modal-backdrop {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 80;
   display: flex;
@@ -1007,6 +1013,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) 160px;
   align-items: center;
+  grid-gap: 4px 12px;
   gap: 4px 12px;
   padding: 8px 10px;
   border: 1px solid var(--border-soft);
@@ -1017,7 +1024,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .theme-row > select { grid-column: 2; grid-row: 1; width: 100%; }
 .theme-row > .form-note { grid-column: 1 / -1; grid-row: 2; }
 .form-row > label { font-size: 0.78125rem; color: var(--text-dim); font-weight: 550; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 0 14px; gap: 0 14px; }
 .form-note { font-size: 0.71875rem; color: var(--text-mute); line-height: 1.6; }
 .form-note code {
   font-family: var(--mono);
@@ -1194,6 +1201,41 @@ select option { background: var(--panel); color: var(--text); }
 
 .mobile-only { display: none; }
 
+/* WebKit2GTK 2.28（4.0）等旧内核不支持 flex gap 时的间距回退 */
+.no-flex-gap .brand > * + * { margin-left: 10px; }
+.no-flex-gap .new-chat-btn > * + * { margin-left: 8px; }
+.no-flex-gap .session-list > * + * { margin-top: 3px; }
+.no-flex-gap .session-item > * + * { margin-left: 8px; }
+.no-flex-gap .session-item-text > * + * { margin-top: 1px; }
+.no-flex-gap .sidebar-footer > * + * { margin-top: 7px; }
+.no-flex-gap .settings-btn > * + * { margin-left: 8px; }
+.no-flex-gap .topbar > * + * { margin-left: 10px; }
+.no-flex-gap .topbar-actions > * + * { margin-left: 7px; }
+.no-flex-gap .model-badge > * + * { margin-left: 6px; }
+.no-flex-gap .mode-picker > * + * { margin-left: 5px; }
+.no-flex-gap .mode-banner > * + * { margin-left: 7px; }
+.no-flex-gap .suggestion-card > * + * { margin-left: 11px; }
+.no-flex-gap .suggestion-body > * + * { margin-top: 2px; }
+.no-flex-gap .empty-foot > * + * { margin-left: 6px; }
+.no-flex-gap .msg > * + * { margin-left: 10px; }
+.no-flex-gap .reasoning summary > * + * { margin-left: 5px; }
+.no-flex-gap .tool-list > * + * { margin-top: 9px; }
+.no-flex-gap .tool-head > * + * { margin-left: 8px; }
+.no-flex-gap .tool-output summary > * + * { margin-left: 4px; }
+.no-flex-gap .live-status > * + * { margin-left: 8px; }
+.no-flex-gap .system-error > * + * { margin-left: 8px; }
+.no-flex-gap .composer > * + * { margin-left: 8px; }
+.no-flex-gap .send-btn > * + *,
+.no-flex-gap .stop-btn > * + * { margin-left: 6px; }
+.no-flex-gap .modal-head > * + * { margin-left: 12px; }
+.no-flex-gap .modal-foot > * + * { margin-left: 8px; }
+.no-flex-gap .form-row > * + * { margin-top: 5px; }
+.no-flex-gap .input-with-btn > * + * { margin-left: 8px; }
+.no-flex-gap .checkbox-label > * + * { margin-left: 8px; }
+.no-flex-gap .test-row > * + * { margin-left: 11px; }
+.no-flex-gap .confirm-head-left > * + * { margin-top: 7px; }
+.no-flex-gap .toast-container > * + * { margin-top: 8px; }
+
 /* ------------------------------ 响应式 ------------------------------ */
 
 @media (max-width: 900px) {
@@ -1217,6 +1259,10 @@ select option { background: var(--panel); color: var(--text); }
   .sidebar-overlay {
     display: block;
     position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     inset: 0;
     z-index: 25;
     background: var(--overlay-strong);

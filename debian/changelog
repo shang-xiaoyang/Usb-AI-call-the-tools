@@ -1,0 +1,7 @@
+usb-ai-agent (0.1.4-1) unstable; urgency=medium
+
+  * Initial Debian packaging.
+  * Support Linux amd64, arm64 and loong64 binaries; sw64 build hook.
+  * Install CLI, local web UI, optional desktop window and desktop entry.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 10:05:00 +0800

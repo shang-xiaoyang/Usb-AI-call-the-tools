@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var version = "0.1.3"
+var version = "0.1.4"
 
 func defaultHome() string {
 	if env := os.Getenv("USB_AGENT_HOME"); env != "" {

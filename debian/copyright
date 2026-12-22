@@ -1,0 +1,11 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: usb-ai-agent
+Source: https://github.com/shang-xiaoyang/Usb-AI-call-the-tools
+
+Files: *
+Copyright: 2026 Shang Xiaoyang <shangxiaoyang@kylinos.cn>
+License: all-rights-reserved
+ All rights reserved by the copyright holder.
+ .
+ No explicit license grant is included in the upstream source tree.
+ Contact the upstream author for redistribution terms.

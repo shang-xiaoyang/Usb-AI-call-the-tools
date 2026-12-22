@@ -1,0 +1,74 @@
+.TH USB-AI-AGENT 1 "2026-12-22" "usb-ai-agent 0.1.4" "User Commands"
+.SH NAME
+usb-ai-agent \- portable Linux AI troubleshooting assistant
+.SH SYNOPSIS
+.B usb-ai-agent
+.RI [ options ]
+.br
+.B usb-ai-agent
+.B -cli
+.RI [ "one-shot question" ]
+.br
+.B usb-ai-agent
+.B -web
+.RI [ -port port ] " [" -no-open ]
+.SH DESCRIPTION
+.B usb-ai-agent
+is a portable Linux diagnostic assistant. It connects to an
+OpenAI-compatible or Anthropic-compatible large language model API,
+can inspect system information, logs, processes, services and network
+state, and can run diagnostic commands with configurable permission
+modes. Sessions, Markdown reports and an audit log are stored in the
+data directory (by default
+.IR $XDG_DATA_HOME/usb-ai-agent " or " ~/.local/share/usb-ai-agent ).
+.PP
+By default it opens a desktop application window using Python3,
+PyGObject, GTK3 and WebKit2GTK. If those libraries or a graphical
+display are unavailable it falls back to the local browser interface.
+.SH OPTIONS
+.TP
+.B -cli, --cli
+Run in terminal CLI mode. An optional question argument runs one shot.
+.TP
+.B -web, --web
+Run the local web interface in a browser.
+.TP
+.B -app, --desktop
+Open the desktop application window (default).
+.TP
+.B -port PORT
+Local HTTP port for web/desktop mode (default 7788; 0 picks a free port).
+.TP
+.B -no-open
+Do not open the default browser automatically.
+.TP
+.B -home DIR
+Use DIR for configuration and data instead of the user data directory.
+.TP
+.B -version
+Print the version and exit.
+.TP
+.B -h, --help
+Show help.
+.SH ENVIRONMENT
+.TP
+.B USB_AGENT_HOME
+Overrides the configuration/data directory.
+.TP
+.B USB_AI_AGENT_ENABLE_GPU
+Set to 1 to try hardware rendering in the desktop window.
+.TP
+.B USB_AI_AGENT_WAYLAND_NATIVE
+Set to 1 to prefer native Wayland instead of X11/XWayland.
+.TP
+.B HTTP_PROXY, HTTPS_PROXY
+Optional proxy environment variables for model API requests.
+.SH FILES
+.TP
+.I ~/.local/share/usb-ai-agent/config.json
+Configuration file (contains the API key; mode 0600).
+.TP
+.I ~/.local/share/usb-ai-agent/data/
+Sessions, reports and audit log.
+.SH AUTHOR
+Shang Xiaoyang <shangxiaoyang@kylinos.cn>

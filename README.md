@@ -9,7 +9,7 @@
 - **四种权限模式**：只读诊断 / 询问模式 / 自主模式 / 完全访问；危险操作交互确认，灾难性命令任何模式下强制拦截，所有工具调用写入审计日志。
 - **上下文落在 U 盘**：配置、会话 JSONL、Markdown 诊断报告、审计日志都写在程序目录（单文件版为脚本旁的 `.usb-ai-agent/`），支持断电/拔盘后恢复最近记录。
 
-当前版本：`v0.1.3`
+当前版本：`v0.1.4`
 
 ## 目录
 
@@ -75,10 +75,10 @@
 
 Go 官方工具链（截至 Go 1.24）只支持 `linux/loong64`，**不包含申威 `sw_64` 后端**，因此无法在本机直接交叉编译 sw64 版本。启动脚本、桌面窗口启动器和单文件自解压逻辑已经预留了 `sw_64/sw64/sunway` 架构识别，只需提供可执行的申威二进制即可合入：
 
-1. 在申威机器/打包平台上，用平台提供的 Go 编译器（若 `go version` ≥ 1.22 且支持 `GOARCH=sw64` 或对应申威移植版）执行：
+1. 在申威机器/打包平台上，用平台提供的 Go 编译器（Go 版本 ≥ 1.18，建议 1.22+；若支持 `GOARCH=sw64` 或对应申威移植版）执行：
    ```bash
    CGO_ENABLED=0 GOOS=linux go build -trimpath -tags netgo \
-     -ldflags "-s -w -X main.version=0.1.3" -o usb-ai-agent-linux-sw64 .
+     -ldflags "-s -w -X main.version=0.1.4" -o usb-ai-agent-linux-sw64 .
    ```
    若平台只有 `gccgo`，请提供 `gccgo --version` 与可用的 Go 版本，我们评估/适配后给出编译命令。
 2. 将得到的 `usb-ai-agent-linux-sw64` 放到项目 `prebuilt/usb-ai-agent-linux-sw64`，或执行 `SW64_BIN=/path/to/usb-ai-agent-linux-sw64 ./build.sh`；构建脚本会把它和 amd64/arm64/loong64 一起打进 `dist/usb-ai-agent.sh`。
@@ -92,9 +92,9 @@ Go 官方工具链（截至 Go 1.24）只支持 `linux/loong64`，**不包含申
 |---|---|---|
 | 单文件自解压 `usb-ai-agent.sh` | Linux + bash + 常见基础命令：`readlink`、`dirname`、`uname`、`awk`、`tail`、`tar`、`gzip`、`mkdir`、`chmod`、`cat`；脚本所在目录可写且允许执行（非 `noexec`），可用空间约 20MB | 解压失败并给出提示；极少数组件缺失的 initramfs/嵌入式系统可改用目录版或自行解压 |
 | 核心二进制（CLI / 本地服务） | 仅 Linux 内核（amd64/arm64/loong64，以及集成后的 sw64）；无外部动态库、无 Go 运行时、无网络资源（前端 HTML/CSS/JS 已内嵌） | — |
-| 桌面应用窗口（默认） | Python 3 + PyGObject（`python3-gi`）+ GTK 3（含 `Gtk 3.0` typelib，常见包名 `gir1.2-gtk-3.0`）+ WebKit2GTK 4.1 运行库（`libwebkit2gtk-4.1-0`，提供 `libwebkit2gtk-4.1.so.0`）+ 图形桌面（X11 或 Wayland，推荐有 XWayland） | `desktop_app.py` 退出码 3，`launch.sh` 自动回退到浏览器网页模式；也可直接用 `-cli` 或 `-web -no-open` |
+| 桌面应用窗口（默认） | Python 3.6+ + PyGObject（`python3-gi`）+ GTK 3（含 `Gtk 3.0` typelib，常见包名 `gir1.2-gtk-3.0`）+ WebKit2GTK 运行库：优先 **4.1**（`libwebkit2gtk-4.1-0` / `libwebkit2gtk-4.1.so.0`），兼容 **4.0**（含 2.28.x 版本，如 `libwebkit2gtk-4.0-37` / `libwebkit2gtk-4.0.so.37`，需要 `gir1.2-webkit2-4.0` typelib）+ 图形桌面（X11 或 Wayland，推荐有 XWayland） | `desktop_app.py` 退出码 3，`launch.sh` 自动回退到浏览器网页模式；也可直接用 `-cli` 或 `-web -no-open` |
 | 浏览器网页模式 | 一个可用的现代浏览器；`xdg-open`（用于自动打开，非必需，可加 `-no-open` 手动访问 127.0.0.1 地址） | 服务仍会启动并在终端打印地址，可手动打开或 SSH 端口转发 |
-| 桌面窗口的 WebKit2 GI 绑定 | 项目已随包携带 `app/typelibs/`（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0` typelib，约 400KB） | 无需单独安装 `gir1.2-webkit2-4.1`；但 **`libwebkit2gtk-4.1.so.0` 运行库和 GTK3 必须由系统提供**（typelib 只是 GI 元数据，不含 `.so` 共享库） |
+| 桌面窗口的 WebKit2 GI 绑定 | 项目已随包携带 `app/typelibs/`（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0` typelib，约 400KB） | 4.1 系统无需单独安装 `gir1.2-webkit2-4.1`；但 **`libwebkit2gtk-*.so` 运行库和 GTK3 必须由系统提供**（typelib 只是 GI 元数据，不含 `.so` 共享库）。4.0（含 2.28.1 旧系统）需系统已安装 `gir1.2-webkit2-4.0`（Debian 包推荐依赖会自动安装）或把对应 typelib 放入 `app/typelibs/` |
 | 模型 API 访问 | 能访问所填 API Base URL 的网络（或本机/内网模型服务/Ollama）；需要代理时可在设置或环境变量中配置 | 连接测试/对话会返回网络错误提示 |
 
 #### 桌面窗口依赖安装参考（Debian / Ubuntu / 麒麟等 apt 系）
@@ -254,6 +254,8 @@ python3 dev/mockllm.py --port 18080
 ---
 
 ## 首次配置与模型接入
+
+> 桌面窗口兼容性：`desktop_app.py` 会按本机运行库自动选择 WebKit2GTK 4.1 或 4.0，并兼容 WebKit2GTK 2.28.x（WebKit2 4.0）的旧 API（没有 `evaluate_javascript` 时回退 `run_javascript`，缺少硬件加速策略等属性时自动跳过）；前端也做了旧内核回退（无 Fetch 流 / `AbortController` 时使用 XHR 流式读取，无 flex gap 时用 margin 间距回退）。旧系统缺少 Python3/GTK3/WebKit 或没有图形桌面时，仍会自动回退浏览器模式或直接使用 CLI。
 
 ### 首次配置流程
 
@@ -461,6 +463,35 @@ dist/
 
 ---
 
+## Debian / 麒麟平台打包
+
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64，以及提供 Go 工具链后的 sw64）构建 `.deb` 或源码包：
+
+```bash
+# 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
+sudo apt install debhelper golang-go dpkg-dev   # golang-go 需 >= 1.18
+# 可选桌面运行时依赖（Recommends，不装也能使用 CLI / 网页模式）：
+# sudo apt install python3 python3-gi gir1.2-gtk-3.0 libwebkit2gtk-4.1-0
+
+# 构建二进制 deb（产物在上一级目录）
+dpkg-buildpackage -us -uc -b
+
+# 只生成源码包（.dsc + .orig.tar.gz + .debian.tar.xz + .changes）
+dpkg-buildpackage -S -us -uc
+```
+
+打包要点：
+
+- **Build-Depends**：`debhelper (>= 11)`、`golang-go (>= 1.18~)`；平台若使用不同 Go 包名/版本（如 `golang-1.19-go`），请相应调整 `debian/control`。
+- `debian/rules` 在原生架构下直接调用平台 `go build`（不强制 `GOARCH`，兼容申威等移植工具链）；交叉构建时按 Debian 架构传入 `GOARCH`。
+- 安装布局：
+  - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
+  - `/usr/lib/usb-ai-agent/launch.sh`、`desktop_app.py`、`app/`：桌面窗口与 WebKit typelib；
+  - `/usr/bin/usb-ai-agent`：启动包装脚本，配置与数据默认存放到 `$XDG_DATA_HOME/usb-ai-agent`（通常为 `~/.local/share/usb-ai-agent/`），可用 `USB_AGENT_HOME` 覆盖；
+  - `/usr/share/applications/usb-ai-agent.desktop`、图标和 man 手册。
+- 运行时桌面依赖放在 `Recommends`，核心 CLI/网页服务没有额外动态库依赖；可选 `python3`、`python3-gi`、`gir1.2-gtk-3.0`、`libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37`。
+- `desktop_app.py` 已支持 WebKit2GTK 4.1 / 4.0 自动探测；若系统只有 4.0，需要目标系统安装 `gir1.2-webkit2-4.0` 或把对应 typelib 放入 `app/typelibs/`。
+
 ## 项目结构
 
 | 文件 / 目录 | 职责 |
@@ -481,6 +512,7 @@ dist/
 | `app/icon.png` | 窗口图标 |
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、desktop、man 等） |
 | `build.sh` | 交叉编译、收集运行文件、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |
 | `*_test.go` | Go 单元测试与端到端测试（agent、LLM、CLI、工具、权限、shell 分类等） |
@@ -532,7 +564,7 @@ A：执行 `chmod +x launch.sh desktop_app.py bin/*`。如果 U 盘挂载为 `no
 A：默认打开独立桌面应用窗口（GTK WebKit2 内嵌对话界面，不是浏览器标签页）；`./launch.sh -cli` 进入纯终端模式，`./launch.sh -web` 使用浏览器打开。桌面窗口不可用时（无图形界面或缺少 GTK/WebKit2）会自动回退到浏览器模式。
 
 **Q：桌面窗口打不开 / 提示回退到浏览器？**
-A：桌面窗口需要系统有 Python3、PyGObject（`python3-gi`）、GTK3（`gir1.2-gtk-3.0`）和 WebKit2GTK 4.1 运行库（`libwebkit2gtk-4.1-0`）以及图形桌面（`DISPLAY` 或 `WAYLAND_DISPLAY`）。麒麟/UOS 等桌面系统通常自带；缺少时保留 `app/typelibs/` 与 `desktop_app.py`，或安装 `python3-gi`、`gir1.2-gtk-3.0`、`libwebkit2gtk-4.1-0`。项目已自带 WebKit2 typelib，因此不强制需要 `gir1.2-webkit2-4.1`。无桌面环境（SSH）请直接用 `./launch.sh -cli` 或 `./launch.sh -web -no-open`。
+A：桌面窗口需要系统有 Python3、PyGObject（`python3-gi`）、GTK3（`gir1.2-gtk-3.0`）和 WebKit2GTK 运行库以及图形桌面（`DISPLAY` 或 `WAYLAND_DISPLAY`）。优先使用 WebKit2GTK 4.1（`libwebkit2gtk-4.1-0`）；也兼容 4.0（含 WebKitGTK 2.28.x 旧系统，如麒麟 V10.1 的 `libwebkit2gtk-4.0-37` + `gir1.2-webkit2-4.0`）。项目自带 4.1 typelib，4.0 系统请安装 `gir1.2-webkit2-4.0`（以及 `gir1.2-javascriptcoregtk-4.0` 等依赖）或把它们放入 `app/typelibs/`。无桌面环境或依赖缺失时请直接用 `./launch.sh -cli` 或 `./launch.sh -web -no-open`。
 
 **Q：界面老是闪烁、出现白块或花屏？**
 A：这是部分国产 ARM 设备（如飞腾 + UKUI/Wayland）下 GTK3 + WebKitGTK 的 GL/DMABUF 加速合成兼容性问题。程序现在默认：
