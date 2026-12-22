@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -325,5 +326,34 @@ func TestOpenPathRejectsUnknownTarget(t *testing.T) {
 	code := postJSON(t, ts.URL+"/api/open-path", map[string]interface{}{"target": "secret"}, nil)
 	if code != 400 {
 		t.Errorf("unknown open-path target status = %d, want 400", code)
+	}
+}
+
+func TestWebAssetsIncludeFollowupQueueAndSteer(t *testing.T) {
+	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
+	checks := []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{`id="steerBtn"`, `id="sendBtn"`, "Ctrl+Enter", "立即引导", "排队发送"}},
+		{"/app.js", []string{"queueFollowup", "handleComposerSend", "renderQueueBubbles", "drainPendingQueue", "sendBackgroundQueuedMessage", "queuedMessages", "立即引导", "排队中"}},
+		{"/style.css", []string{".steer-btn", ".queued-badge", ".queued-messages", ".msg.user.queued"}},
+	}
+	for _, c := range checks {
+		resp, err := http.Get(ts.URL + c.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.path, err)
+		}
+		body, _ := ioutil.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s status = %d", c.path, resp.StatusCode)
+		}
+		text := string(body)
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", c.path, want)
+			}
+		}
 	}
 }

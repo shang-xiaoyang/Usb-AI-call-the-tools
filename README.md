@@ -452,9 +452,10 @@ python3 dev/mockllm.py --port 18080
 - **图片与文件附件**：输入框左侧回形针可选择图片或文本文件，也支持拖拽到输入区/消息区、直接粘贴图片或文件；最多 5 个附件、总大小不超过 20MB。支持 PNG / JPG / GIF / WEBP 图片（单张 ≤ 8MB，通过 OpenAI `image_url` 或 Anthropic `image` 多模态块发送，需模型支持视觉）以及 UTF-8 文本/日志/配置/代码文件（单个 ≤ 1MB，内容随消息内联发送，超长会自动截断到约 120KB）；附件保存在 `data/attachments/`，会话历史可回看图片缩略图与文件卡片，删除会话会同步清理附件。
 - **模型思考强度**：右上角“思考”下拉框和设置弹窗均可选择 `默认 / 低 / 中 / 高 / 最高（Max）`，实时保存到 `config.json` 的 `reasoningEffort`；OpenAI 兼容接口发送 `reasoning_effort`，Anthropic 接口按强度启用 `thinking` 预算，`默认` 不附加参数以兼容不支持该能力的模型。
 - **多会话并行与后台运行**：发送第一条消息后当前会话会立即出现在左侧并高亮；任务执行中仍可点击“新对话”或切换到其他会话，原任务在后台继续运行，侧边栏显示“运行中”/“待确认”。切回后台会话可恢复实时输出并单独停止该会话任务；后台会话需要工具确认时会在侧边栏提示并弹窗提醒。
+- **回答中排队与立即引导**：回答或任务执行过程中输入框仍可继续发送——按 Enter 或点击“排队”会把新问题按顺序加入当前会话的排队气泡（虚线“排队中”提示，可单独取消），当前回答结束后自动依次发送；按 Ctrl+Enter 或点击“立即引导”会强制中断当前回答/工具执行，并把引导消息优先于已有排队消息立即发送。切换到其他会话时排队消息仍在原会话后台继续执行；“停止”会中止当前任务并清空该会话的排队消息。
 - **数据目录快捷打开**：侧边栏底部数据目录区域支持右键“打开数据目录 / 报告目录 / U 盘根目录”，调用系统文件管理器打开对应目录（需要图形桌面）。
 - **工具调用轮数**：默认 0 表示不限制，模型可以持续调用工具直到完成任务或用户点击“停止”；高级设置中仍可填写正数上限（1–10000）。
-- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等）；保存/读取路径提示。
+- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件；回答中排队消息与立即引导；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等）；保存/读取路径提示。
 - **渲染兼容与性能**：启动时自动选择渲染模式——Wayland 会话 + 可用的 `/dev/dri/renderD*` GPU 节点 + WebKitGTK ≥ 2.42 时使用 Wayland 原生后端 + 硬件加速（性能模式），避免高分屏缩放时软件渲染/XWayland 卡顿；旧版 WebKitGTK 4.0/2.38 或 X11 环境使用 X11 + 软件渲染兼容模式，并自动关闭径向渐变、阴影、过渡与动画（`reduce-effects`）以规避闪烁/白块并降低 CPU 占用。可用环境变量 `USB_AI_AGENT_RENDER_MODE=auto|performance|compatible`、`USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0` 强制覆盖，启动日志会输出实际渲染模式。
 - **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口，并刷新 `hicolor/icon-theme.cache`（无更新工具时删除旧缓存让图标主题重新扫描），同时为 GTK 窗口设置 `icon-name` 与 `icon-from-file`，避免 Wayland/UKUI/GNOME 任务栏或窗口标题栏左上角因匹配不到 desktop 文件/旧图标缓存而显示 Python 图标。
 
@@ -530,7 +531,7 @@ dist/
 
 ## Debian / 麒麟平台打包
 
-仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-8`（见 `debian/changelog`）：
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-9`（见 `debian/changelog`）：
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
@@ -555,6 +556,7 @@ dpkg-buildpackage -S -us -uc
 - `0.1.5-6` 补齐随包 WebKit2GTK 4.0 typelib（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`），并让 `desktop_app.py` 按本机实际 WebKit2 运行库版本分别检查对应 typelib；修复麒麟 V10 SP1 等只有 `libwebkit2gtk-4.0` 运行库、未装 `gir1.2-webkit2-4.0` 时无法打开 GTK/WebKit2 原生窗口的问题。单文件 payload 标记再次递增，旧 `.usb-ai-agent/` 会自动重新解压补齐 typelib。
 - `0.1.5-7` 新增多模型管理（设置弹窗卡片并列展示 / 添加 / 编辑 / 删除 / 设为当前，右上角模型菜单快速切换）；历史会话支持右键重命名 / 删除；用户消息支持编辑后重新发送与复制；数据目录支持右键打开文件管理器；工具调用轮数默认改为 0（不限制）；高分屏 Wayland 设备自动启用 Wayland 原生 + 硬件加速渲染（旧版 WebKitGTK 仍自动回退 X11 + 软件兼容模式，软件模式下减少界面特效）；修复部分桌面任务栏显示 Python 图标的问题。
 - `0.1.5-8` 修复当前会话在运行开始时未立即出现在左侧列表的问题；支持任务运行中新建对话或切换会话，当前任务在后台继续运行，切回可恢复实时输出并单独停止；后端允许不同会话并行运行，`/api/stop` 支持按 `sessionId` 定向停止，后台会话待确认时在侧边栏高亮提示；新增图片与文本/日志/代码文件附件（回形针选择、拖拽、粘贴，最多 5 个 / 20MB，图片以多模态发送、文本内联并截断，保存在 `data/attachments/` 且删除会话时清理）；新增模型思考强度设置（默认 / 低 / 中 / 高 / 最高（Max），OpenAI 发送 `reasoning_effort`，Anthropic 按强度启用 thinking 预算）；修复从 U 盘/源码启动时窗口左上角仍显示 Python 图标的问题（自动刷新用户图标缓存并设置 GTK 窗口图标名）。本轮 mips64el 二进制暂沿用 0.1.5-7，其余四个架构已更新为 0.1.5-8。
+- `0.1.5-9` 新增回答/任务执行中继续发送：Enter 或“排队”将追问按顺序加入当前会话排队气泡（虚线“排队中”、可取消），当前回答结束后自动依次发送，切换会话后仍在后台继续执行；Ctrl+Enter 或“立即引导”会强制中断当前回答/工具执行并优先发送引导消息，随后继续处理剩余排队消息；“停止”会中止当前任务并清空排队消息。当前 `prebuilt/` 仍为平台 0.1.5-7 / 0.1.5-8 产物，0.1.5-9 需在平台重新编译 `.deb` 后更新二进制。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -585,7 +587,7 @@ dpkg-buildpackage -S -us -uc
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
 | `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（amd64/arm64/loong64/sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
-| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-8` |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-9` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |

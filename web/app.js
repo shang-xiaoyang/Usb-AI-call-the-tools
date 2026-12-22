@@ -988,7 +988,10 @@
 
     main.append(reasoning, content, tools, status);
     row.append(avatar, main);
-    $('messages').appendChild(row);
+    const container = $('messages');
+    const queuedBox = document.getElementById('queuedMessages');
+    if (queuedBox && queuedBox.parentNode === container) container.insertBefore(row, queuedBox);
+    else container.appendChild(row);
 
     const live = {
       row, reasoning, rText, content, tools, status, statusText,
@@ -1604,6 +1607,7 @@
       restoreLiveView(run);
       if (run.pendingConfirm) openConfirm(run.pendingConfirm);
     }
+    renderQueueBubbles(run && run.running ? run : null);
     setRunningUI(state.running);
     renderSessions();
     closeSidebarMobile();
@@ -1647,6 +1651,7 @@
       $('chatTitle').textContent = state.sessionTitle || '历史对话';
       renderMessages();
       if (run && run.running) restoreLiveView(run);
+      renderQueueBubbles(run && run.running ? run : null);
       setRunningUI(state.running);
     } catch (_) {}
   }
@@ -1665,6 +1670,7 @@
     setRunningUI(false);
     $('chatTitle').textContent = '新对话';
     renderMessages();
+    renderQueueBubbles(null);
     renderSessions();
     closeSidebarMobile();
     $('input').focus();
@@ -1674,12 +1680,356 @@
   // 发送与停止
   // ---------------------------------------------------------------------------
 
+  function newLiveState(statusText) {
+    return {
+      rawContent: '',
+      rawReasoning: '',
+      statusText: statusText || '正在请求模型…',
+      statusVisible: true,
+      finalized: false,
+      toolCards: [],
+      toolsMap: new Map(),
+      assistantMsg: null,
+      toolMsgs: [],
+    };
+  }
+
+  function abortError() {
+    const err = new Error('已停止');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  function waitWithAbort(ms, ctrl) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      let timer = null;
+      const onAbort = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(abortError());
+      };
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        if (ctrl && ctrl.signal) ctrl.signal.removeEventListener('abort', onAbort);
+      };
+      timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve();
+      }, ms);
+      if (ctrl && ctrl.signal) {
+        if (ctrl.signal.aborted) onAbort();
+        else ctrl.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+  }
+
+  async function streamChatRequest(payload, run) {
+    const canFetchStream = typeof fetch === 'function'
+      && typeof ReadableStream === 'function'
+      && typeof TextDecoder === 'function';
+    const onEvent = (ev) => handleRunEvent(run, ev);
+    if (!canFetchStream) {
+      await readSSEByXHR(payload, onEvent, run);
+      return;
+    }
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    if (ctrl) run.abort = ctrl;
+    const fetchOpts = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    };
+    if (ctrl) fetchOpts.signal = ctrl.signal;
+    let res = null;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      if (ctrl && ctrl.signal.aborted) throw abortError();
+      res = await fetch('/api/chat', fetchOpts);
+      if (res.status !== 409) break;
+      try { await res.text(); } catch (_) {}
+      if (attempt === 11) break;
+      // 同一会话旧任务刚被中断或结束时，服务端可能尚未完成收尾，稍等后重试
+      await waitWithAbort(150, ctrl);
+    }
+    if (!res.ok) {
+      let msg = `请求失败（HTTP ${res.status}）`;
+      try {
+        const data = await res.json();
+        if (data && data.error) msg = data.error;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    if (res.body && typeof res.body.getReader === 'function') {
+      await readSSE(res.body, onEvent);
+    } else {
+      const all = await res.text();
+      let rest = all;
+      let sep;
+      while ((sep = rest.indexOf('\n\n')) !== -1) {
+        const raw = rest.slice(0, sep);
+        rest = rest.slice(sep + 2);
+        emitSSEBlock(raw, onEvent);
+      }
+    }
+  }
+
+  function renderQueueBubbles(run) {
+    const container = $('messages');
+    if (!container) return;
+    let box = document.getElementById('queuedMessages');
+    const items = (run && run.queue) ? run.queue : [];
+    if (!items.length) {
+      if (box) box.remove();
+      return;
+    }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'queuedMessages';
+      box.className = 'queued-messages';
+    }
+    container.appendChild(box);
+    box.innerHTML = '';
+    items.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'msg user queued' + (item.mode === 'steer' ? ' steering' : '');
+      row.dataset.queueId = item.id;
+      const wrap = document.createElement('div');
+      wrap.className = 'user-msg-wrap';
+      const attachmentNodes = buildAttachmentNodes(item.displayAttachments || []);
+      if (attachmentNodes) wrap.appendChild(attachmentNodes);
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      bubble.textContent = item.text || '';
+      if (!item.text) bubble.hidden = true;
+      const meta = document.createElement('div');
+      meta.className = 'queued-meta';
+      const badge = document.createElement('span');
+      badge.className = 'queued-badge';
+      badge.textContent = item.mode === 'steer'
+        ? '立即引导…'
+        : ('排队中' + (items.length > 1 ? ` · 第 ${idx + 1} 条` : ''));
+      meta.appendChild(badge);
+      if (item.mode !== 'steer') {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'queued-cancel';
+        cancelBtn.textContent = '取消';
+        cancelBtn.title = '取消这条排队消息';
+        cancelBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          removeQueuedItem(run, item.id);
+        });
+        meta.appendChild(cancelBtn);
+      }
+      wrap.append(bubble, meta);
+      row.appendChild(wrap);
+      box.appendChild(row);
+    });
+    scrollToBottom(true);
+  }
+
+  function removeQueuedItem(run, id) {
+    if (!run || !run.queue) return;
+    const before = run.queue.length;
+    run.queue = run.queue.filter((item) => item.id !== id);
+    if (run.queue.length !== before) {
+      if (isViewingRun(run)) renderQueueBubbles(run);
+      toast('已取消排队消息');
+    }
+  }
+
+  function interruptRun(run) {
+    if (!run) return;
+    const sid = run.sessionId || '';
+    if (sid) {
+      api('/api/stop', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: sid }),
+      }).catch(() => {});
+    }
+    if (run.abort) {
+      try { run.abort.abort(); } catch (_) {}
+    }
+  }
+
+  function queueFollowup(immediate) {
+    const input = $('input');
+    const text = String(input.value || '').trim();
+    if (!text && !state.attachments.length) return;
+    const run = state.currentRun;
+    if (!run || !run.running) {
+      sendMessage(text);
+      return;
+    }
+    if (!state.cfg || !state.meta || state.meta.needsSetup) {
+      openSettings(true);
+      toast('请先填写 API 地址和 API Key');
+      return;
+    }
+    const pendingAtts = state.attachments.slice();
+    const localAtts = attachmentDisplayList(pendingAtts);
+    const item = {
+      id: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+      text,
+      rawAttachments: pendingAtts,
+      displayAttachments: localAtts,
+      mode: immediate ? 'steer' : 'queue',
+      ts: Date.now(),
+    };
+    if (!Array.isArray(run.queue)) run.queue = [];
+    if (immediate) run.queue.unshift(item);
+    else run.queue.push(item);
+    resetAttachments();
+    input.value = '';
+    autoResize();
+    renderQueueBubbles(run);
+    scrollToBottom(true);
+    if (immediate) {
+      run.abortReason = 'steer';
+      interruptRun(run);
+      toast('正在中断当前回答并立即发送引导…');
+    } else {
+      toast('已加入排队，当前回答结束后自动按顺序发送');
+    }
+  }
+
+  function handleComposerSend(immediate) {
+    if (state.running && state.currentRun && state.currentRun.running) {
+      queueFollowup(!!immediate);
+    } else {
+      sendMessage($('input').value);
+    }
+  }
+
+  function drainPendingQueue(oldRun, pending) {
+    if (!pending || !pending.length) return;
+    const item = pending.shift();
+    const sessionId = oldRun && oldRun.sessionId ? oldRun.sessionId : '';
+    if (!sessionId) {
+      if (!state.running && !state.currentRun && state.sessionId === null) {
+        sendMessage(item.text, { fromQueue: true, attachments: item.rawAttachments || [], queue: pending });
+      } else {
+        toast('会话尚未保存，排队消息无法继续发送', 'error');
+      }
+      return;
+    }
+    if (state.sessionId === sessionId && !state.running && !state.currentRun) {
+      sendMessage(item.text, { fromQueue: true, attachments: item.rawAttachments || [], queue: pending });
+      return;
+    }
+    const active = sessionRun(sessionId);
+    if (active && active.running) {
+      active.queue = [item].concat(pending);
+      if (isViewingRun(active)) renderQueueBubbles(active);
+      return;
+    }
+    sendBackgroundQueuedMessage(sessionId, oldRun.title || '', item, pending);
+  }
+
+  async function sendBackgroundQueuedMessage(sessionId, title, item, pending) {
+    let messages = [];
+    let actualTitle = title || '';
+    try {
+      const data = await api('/api/sessions/' + encodeURIComponent(sessionId));
+      if (data && data.session) {
+        messages = data.session.messages || [];
+        actualTitle = data.session.title || actualTitle;
+      }
+    } catch (_) {}
+    // 等待会话快照期间用户可能已切换到该会话，此时改用前景路径
+    if (state.sessionId === sessionId && !state.running && !state.currentRun) {
+      state.messages = messages.slice();
+      if (actualTitle) {
+        state.sessionTitle = actualTitle;
+        $('chatTitle').textContent = actualTitle;
+      }
+      renderMessages();
+      sendMessage(item.text, { fromQueue: true, attachments: item.rawAttachments || [], queue: pending });
+      return;
+    }
+    if (isSessionRunning(sessionId)) {
+      const active = sessionRun(sessionId);
+      active.queue = [item].concat(pending);
+      if (isViewingRun(active)) renderQueueBubbles(active);
+      return;
+    }
+    const run = {
+      sessionId,
+      title: actualTitle,
+      abort: null,
+      abortReason: '',
+      running: true,
+      error: null,
+      pendingConfirm: null,
+      queue: (pending || []).slice(),
+      messages: messages.slice(),
+      live: newLiveState('正在请求模型…'),
+    };
+    run.messages.push({
+      role: 'user',
+      content: item.text,
+      attachments: item.displayAttachments || [],
+      ts: Date.now(),
+    });
+    state.runs.set(sessionId, run);
+    const payload = { sessionId, message: item.text };
+    if (item.rawAttachments && item.rawAttachments.length) {
+      payload.attachments = attachmentRequestList(item.rawAttachments);
+    }
+    try {
+      await streamChatRequest(payload, run);
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        // 已停止或引导中断，无需作为错误提示
+      } else {
+        run.error = (e && e.message) ? e.message : String(e);
+      }
+    } finally {
+      run.running = false;
+      run.abort = null;
+      const nextPending = (run.queue || []).slice();
+      run.queue = [];
+      if (state.runs.get(sessionId) === run) state.runs.delete(sessionId);
+      const viewing = state.currentRun === run;
+      if (viewing) {
+        if (state.renderTimer) {
+          clearTimeout(state.renderTimer);
+          state.renderTimer = null;
+        }
+        state.currentRun = null;
+        state.running = false;
+        state.live = null;
+        setRunningUI(false);
+        if (state.pendingConfirm) closeConfirm();
+        if (run.sessionId && state.sessionId !== run.sessionId) state.sessionId = run.sessionId;
+        if (state.sessionId) await reloadCurrentSession();
+        renderQueueBubbles(null);
+        if (run.error) appendErrorBubble(run.error);
+        const cur = state.sessions.find((s) => s.id === state.sessionId);
+        if (cur && cur.title && cur.title !== state.sessionTitle) {
+          state.sessionTitle = cur.title;
+          $('chatTitle').textContent = cur.title;
+        }
+      } else if (run.error) {
+        toast(`会话「${run.title || '后台对话'}」执行出错：${run.error}`, 'error');
+      }
+      await refreshSessions();
+      renderSessions();
+      if (nextPending.length) drainPendingQueue(run, nextPending);
+    }
+  }
+
   async function sendMessage(rawText, opts) {
     opts = opts || {};
     const text = String(rawText || '').trim();
-    if (state.running) return;
+    const fromQueue = !!opts.fromQueue;
+    if (state.running && !fromQueue) return;
     const editIndex = (typeof opts.editIndex === 'number') ? opts.editIndex : null;
-    if (!text && editIndex === null && !state.attachments.length) return;
+    if (!text && editIndex === null && !fromQueue && !state.attachments.length) return;
     if (!state.cfg || !state.meta || state.meta.needsSetup) {
       openSettings(true);
       toast('请先填写 API 地址和 API Key');
@@ -1700,6 +2050,9 @@
       if (!text && !pendingAtts.length) return;
       state.messages = state.messages.slice(0, editIndex);
       renderMessages();
+    } else if (fromQueue) {
+      pendingAtts = (opts.attachments || []).slice();
+      if (!text && !pendingAtts.length) return;
     } else {
       pendingAtts = state.attachments.slice();
       if (!text && !pendingAtts.length) return;
@@ -1710,21 +2063,13 @@
       sessionId: state.sessionId || null,
       title: state.sessionTitle || '',
       abort: null,
+      abortReason: '',
       running: true,
       error: null,
       pendingConfirm: null,
+      queue: fromQueue && Array.isArray(opts.queue) ? opts.queue.slice() : [],
       messages: [],
-      live: {
-        rawContent: '',
-        rawReasoning: '',
-        statusText: '正在请求模型…',
-        statusVisible: true,
-        finalized: false,
-        toolCards: [],
-        toolsMap: new Map(),
-        assistantMsg: null,
-        toolMsgs: [],
-      },
+      live: newLiveState('正在请求模型…'),
     };
     state.currentRun = run;
     state.running = true;
@@ -1737,9 +2082,12 @@
     appendUserBubble(text, { index: userIndex, attachments: localAtts });
     state.messages.push({ role: 'user', content: text, attachments: localAtts, ts: Date.now() });
     run.messages = state.messages.slice();
-    if (editIndex === null) resetAttachments();
-    $('input').value = '';
-    autoResize();
+    if (!fromQueue) {
+      if (editIndex === null) resetAttachments();
+      $('input').value = '';
+      autoResize();
+    }
+    renderQueueBubbles(run);
     scrollToBottom(true);
     const live = ensureLive();
     live.status.hidden = false;
@@ -1749,49 +2097,12 @@
     const payload = { sessionId: state.sessionId, message: text };
     if (editIndex !== null) payload.editIndex = editIndex;
     if (pendingAtts.length) payload.attachments = attachmentRequestList(pendingAtts);
-    const canFetchStream = typeof fetch === 'function'
-      && typeof ReadableStream === 'function'
-      && typeof TextDecoder === 'function';
-    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    run.abort = ctrl;
-    state.abort = ctrl;
-    const onEvent = (ev) => handleRunEvent(run, ev);
-
+    let pendingNext = [];
     try {
-      if (!canFetchStream) {
-        await readSSEByXHR(payload, onEvent, run);
-      } else {
-        const fetchOpts = {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        };
-        if (ctrl) fetchOpts.signal = ctrl.signal;
-        const res = await fetch('/api/chat', fetchOpts);
-        if (!res.ok) {
-          let msg = `请求失败（HTTP ${res.status}）`;
-          try {
-            const data = await res.json();
-            if (data && data.error) msg = data.error;
-          } catch (_) {}
-          throw new Error(msg);
-        }
-        if (res.body && typeof res.body.getReader === 'function') {
-          await readSSE(res.body, onEvent);
-        } else {
-          const all = await res.text();
-          let rest = all;
-          let sep;
-          while ((sep = rest.indexOf('\n\n')) !== -1) {
-            const raw = rest.slice(0, sep);
-            rest = rest.slice(sep + 2);
-            emitSSEBlock(raw, onEvent);
-          }
-        }
-      }
+      await streamChatRequest(payload, run);
     } catch (e) {
       if (e && e.name === 'AbortError') {
-        toast('已停止当前任务');
+        if (run.abortReason !== 'steer') toast('已停止当前任务');
       } else {
         run.error = (e && e.message) ? e.message : String(e);
         toast('请求出错：' + run.error, 'error');
@@ -1799,7 +2110,8 @@
     } finally {
       run.running = false;
       run.abort = null;
-      if (state.abort === ctrl) state.abort = null;
+      pendingNext = (run.queue || []).slice();
+      run.queue = [];
       if (run.sessionId && state.runs.get(run.sessionId) === run) state.runs.delete(run.sessionId);
       if (state.draftRun === run) state.draftRun = null;
       const viewing = state.currentRun === run;
@@ -1820,6 +2132,7 @@
         if (state.sessionId) {
           await reloadCurrentSession();
         }
+        renderQueueBubbles(null);
         if (err && err !== '已停止当前任务') appendErrorBubble(err);
         const cur = state.sessions.find((s) => s.id === state.sessionId);
         if (cur && cur.title && cur.title !== state.sessionTitle) {
@@ -1832,29 +2145,34 @@
       await refreshSessions();
       renderSessions();
     }
+    if (pendingNext.length) drainPendingQueue(run, pendingNext);
   }
 
   function stopRun() {
     const run = state.currentRun;
-    const sid = run && run.sessionId ? run.sessionId : '';
-    api('/api/stop', {
-      method: 'POST',
-      body: JSON.stringify(sid ? { sessionId: sid } : {}),
-    }).catch(() => {});
-    if (run && run.abort) {
-      try { run.abort.abort(); } catch (_) {}
+    if (!run) return;
+    if (run.queue && run.queue.length) {
+      run.queue = [];
+      renderQueueBubbles(run);
     }
+    run.abortReason = 'stop';
+    interruptRun(run);
   }
 
   function setRunningUI(running) {
-    $('sendBtn').hidden = running;
+    const sendBtn = $('sendBtn');
+    const sendLabel = sendBtn.querySelector('span');
+    sendBtn.hidden = false;
+    sendBtn.title = running ? '排队发送，当前回答结束后自动发送 (Enter)' : '发送 (Enter)';
+    if (sendLabel) sendLabel.textContent = running ? '排队' : '发送';
+    $('steerBtn').hidden = !running;
     $('stopBtn').hidden = !running;
     $('modeSelect').disabled = running;
     $('newChatBtn').disabled = false;
     $('sidebar').classList.toggle('is-running', running);
     const input = $('input');
     input.placeholder = running
-      ? '任务执行中… 可点击“停止”中止，或点“新对话”让当前任务后台继续'
+      ? '回答中… Enter 排队发送 · Ctrl+Enter 立即引导 · 可点“新对话”让当前任务后台继续'
       : '描述你遇到的问题，例如：这台机器连不上网了，帮我排查一下…';
   }
 
@@ -2690,7 +3008,8 @@
     $('menuBtn').addEventListener('click', openSidebarMobile);
     $('sidebarOverlay').addEventListener('click', closeSidebarMobile);
 
-    $('sendBtn').addEventListener('click', () => sendMessage($('input').value));
+    $('sendBtn').addEventListener('click', () => handleComposerSend(false));
+    if ($('steerBtn')) $('steerBtn').addEventListener('click', () => handleComposerSend(true));
     $('stopBtn').addEventListener('click', stopRun);
     if ($('effortSelect')) {
       $('effortSelect').addEventListener('change', () => switchReasoningEffort($('effortSelect').value));
@@ -2699,9 +3018,14 @@
     const input = $('input');
     input.addEventListener('input', autoResize);
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        sendMessage(input.value);
+      if (e.key === 'Enter' && !e.isComposing) {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          handleComposerSend(true);
+        } else if (!e.shiftKey) {
+          e.preventDefault();
+          handleComposerSend(false);
+        }
       }
     });
 

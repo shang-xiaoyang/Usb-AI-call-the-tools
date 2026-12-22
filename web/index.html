@@ -97,6 +97,10 @@
           </button>
           <input type="file" id="fileInput" multiple hidden>
           <textarea id="input" rows="1" placeholder="描述你遇到的问题，例如：这台机器连不上网了，帮我排查一下…"></textarea>
+          <button class="steer-btn" id="steerBtn" type="button" title="强制中断当前回答并立即发送引导 (Ctrl+Enter)" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13l0-8Z"/></svg>
+            <span>立即引导</span>
+          </button>
           <button class="send-btn" id="sendBtn" type="button" title="发送 (Enter)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10.5 13.5"/><path d="m21 3-6.8 18-3.7-7.5L3 9.8 21 3Z"/></svg>
             <span>发送</span>
@@ -106,7 +110,7 @@
             <span>停止</span>
           </button>
         </div>
-        <div class="composer-hint">Enter 发送 · Shift+Enter 换行 · 支持添加图片和文本/日志文件（按钮、拖拽或粘贴） · 会话记录、报告与审计日志自动写入 U 盘的 data/ 目录</div>
+        <div class="composer-hint">Enter 发送 · Shift+Enter 换行 · 回答中 Enter 排队发送、Ctrl+Enter 立即引导 · 支持添加图片和文本/日志文件（按钮、拖拽或粘贴） · 会话记录、报告与审计日志自动写入 U 盘的 data/ 目录</div>
       </footer>
     </main>
   </div>

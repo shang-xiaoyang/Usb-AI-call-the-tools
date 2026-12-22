@@ -709,6 +709,47 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   line-height: 1.6;
 }
 .msg.user .bubble[hidden] { display: none; }
+.msg.user.queued .bubble {
+  border-style: dashed;
+  border-color: var(--warn-border);
+}
+.msg.user.queued.steering .bubble {
+  border-color: var(--accent-border-strong);
+}
+.queued-messages { display: flex; flex-direction: column; }
+.queued-messages > .msg:last-child { margin-bottom: 10px; }
+.queued-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.6875rem;
+  color: var(--text-mute);
+}
+.queued-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-tint);
+  color: var(--warn);
+  line-height: 1.5;
+}
+.msg.user.queued.steering .queued-badge {
+  border-color: var(--accent-border-strong);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.queued-cancel {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-mute);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+.queued-cancel:hover { color: var(--text); background: var(--hover-2); border-color: var(--border-soft); }
 .msg-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -1150,7 +1191,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 }
 .composer textarea::placeholder { color: var(--text-mute); }
 
-.send-btn, .stop-btn {
+.send-btn, .stop-btn, .steer-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1169,6 +1210,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .stop-btn { color: var(--danger-text-3); background: var(--danger-tint-strong); border: 1px solid var(--danger-border-mid); }
 .stop-btn svg { width: 13px; height: 13px; }
 .stop-btn:hover { background: var(--danger-tint-2); }
+.steer-btn { color: var(--warn); background: var(--warn-tint-2); border: 1px solid var(--warn-border-strong); }
+.steer-btn svg { width: 13px; height: 13px; }
+.steer-btn:hover { filter: brightness(1.1); }
+.steer-btn:active { transform: translateY(1px); }
 
 .composer-hint {
   max-width: 880px;
@@ -1589,7 +1634,9 @@ select option { background: var(--panel); color: var(--text); }
 .no-flex-gap .attachment-chip > * + * { margin-left: 7px; }
 .no-flex-gap .effort-picker > * + * { margin-left: 4px; }
 .no-flex-gap .send-btn > * + *,
-.no-flex-gap .stop-btn > * + * { margin-left: 6px; }
+.no-flex-gap .stop-btn > * + *,
+.no-flex-gap .steer-btn > * + * { margin-left: 6px; }
+.no-flex-gap .queued-meta > * + * { margin-left: 6px; }
 .no-flex-gap .modal-head > * + * { margin-left: 12px; }
 .no-flex-gap .modal-foot > * + * { margin-left: 8px; }
 .no-flex-gap .form-row > * + * { margin-top: 5px; }
@@ -1659,8 +1706,8 @@ html.reduce-effects .messages { scroll-behavior: auto; }
   .form-grid { grid-template-columns: 1fr; }
   .model-cards { grid-template-columns: 1fr; }
   .msg.user .user-msg-wrap { max-width: 88%; }
-  .send-btn span, .stop-btn span { display: none; }
-  .send-btn, .stop-btn { padding: 8px 10px; }
+  .send-btn span, .stop-btn span, .steer-btn span { display: none; }
+  .send-btn, .stop-btn, .steer-btn { padding: 8px 10px; }
 }
 
 @media (max-width: 560px) {
