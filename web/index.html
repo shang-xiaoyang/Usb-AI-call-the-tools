@@ -87,7 +87,12 @@
       </header>
       <div class="mode-banner" id="modeBanner"></div>
 
-      <section class="messages" id="messages" aria-live="polite"></section>
+      <div class="messages-shell">
+        <section class="messages" id="messages" aria-live="polite"></section>
+        <button class="scroll-bottom-btn" id="scrollBottomBtn" type="button" title="回到底部" aria-label="回到底部" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+        </button>
+      </div>
 
       <footer class="composer-wrap" id="composerWrap">
         <div class="attachment-bar" id="attachmentBar" hidden></div>

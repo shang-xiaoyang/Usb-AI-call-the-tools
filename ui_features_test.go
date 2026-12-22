@@ -329,6 +329,35 @@ func TestOpenPathRejectsUnknownTarget(t *testing.T) {
 	}
 }
 
+func TestWebAssetsIncludeScrollBottomButton(t *testing.T) {
+	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
+	checks := []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{`id="scrollBottomBtn"`, `class="messages-shell"`, "回到底部"}},
+		{"/app.js", []string{"updateScrollBottomBtn", "jumpToBottom", "scrollBottomBtn", "scrollHeight"}},
+		{"/style.css", []string{".messages-shell", ".scroll-bottom-btn"}},
+	}
+	for _, c := range checks {
+		resp, err := http.Get(ts.URL + c.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.path, err)
+		}
+		body, _ := ioutil.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s status = %d", c.path, resp.StatusCode)
+		}
+		text := string(body)
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", c.path, want)
+			}
+		}
+	}
+}
+
 func TestWebAssetsIncludeClipboardPasteBridge(t *testing.T) {
 	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
 	checks := []struct {

@@ -597,6 +597,14 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .mode-banner.mode-full .mode-dot { background: var(--danger); }
 .mode-banner.mode-full { background: var(--full-banner-bg); }
 
+.messages-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .messages {
   flex: 1;
   min-height: 0;
@@ -610,6 +618,32 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   margin-left: auto;
   margin-right: auto;
 }
+
+.scroll-bottom-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--composer-bg);
+  color: var(--text-dim);
+  box-shadow: var(--shadow-sm);
+  transition: color 0.12s, background 0.12s, border-color 0.12s, transform 0.12s;
+}
+.scroll-bottom-btn:hover {
+  color: var(--text);
+  border-color: var(--accent-border-strong);
+  background: var(--panel-2);
+  transform: translateY(-1px);
+}
+.scroll-bottom-btn:active { transform: translateY(0); }
+.scroll-bottom-btn svg { width: 18px; height: 18px; }
 
 /* 空状态 */
 .empty-state {
@@ -1662,6 +1696,10 @@ html.reduce-effects *::after {
 html.reduce-effects .messages { scroll-behavior: auto; }
 
 /* ------------------------------ 响应式 ------------------------------ */
+
+@media (min-width: 1180px) {
+  .scroll-bottom-btn { right: calc((100% - 880px) / 2 + 12px); }
+}
 
 @media (max-width: 900px) {
   .chat-sub { display: none; }

@@ -646,11 +646,34 @@
     if (e) e.remove();
   }
 
+  function updateScrollBottomBtn() {
+    const btn = $('scrollBottomBtn');
+    const el = $('messages');
+    if (!btn || !el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const show = distance > 120 && el.scrollHeight > el.clientHeight + 80;
+    btn.hidden = !show;
+  }
+
+  function jumpToBottom() {
+    const el = $('messages');
+    if (!el) return;
+    const prev = el.style.scrollBehavior;
+    try {
+      el.style.scrollBehavior = 'auto';
+      el.scrollTop = el.scrollHeight;
+    } finally {
+      el.style.scrollBehavior = prev;
+    }
+    updateScrollBottomBtn();
+  }
+
   function scrollToBottom(force) {
     const el = $('messages');
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
     if (force || near) el.scrollTop = el.scrollHeight;
+    updateScrollBottomBtn();
   }
 
   function appendUserBubble(text, opts) {
@@ -3066,7 +3089,13 @@
       const sw = $('modelSwitcher');
       if (sw && !sw.contains(e.target)) closeModelMenu();
     });
-    $('messages').addEventListener('scroll', closeContextMenu);
+    $('messages').addEventListener('scroll', () => {
+      closeContextMenu();
+      updateScrollBottomBtn();
+    });
+    if ($('scrollBottomBtn')) {
+      $('scrollBottomBtn').addEventListener('click', jumpToBottom);
+    }
     window.addEventListener('resize', () => {
       closeContextMenu();
       closeModelMenu();
