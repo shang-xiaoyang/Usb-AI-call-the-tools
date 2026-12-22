@@ -183,6 +183,8 @@ def default_bin():
         arch = "amd64"
     elif machine in ("loongarch64", "loong64"):
         arch = "loong64"
+    elif machine in ("mips64", "mips64el", "mips64le"):
+        arch = "mips64el"
     elif machine in ("sw_64", "sw64", "sunway"):
         arch = "sw64"
     else:
@@ -197,6 +199,8 @@ def prepare_gi_typelibs():
         "/usr/lib/x86_64-linux-gnu/girepository-1.0",
         "/usr/lib/loongarch64-linux-gnu/girepository-1.0",
         "/usr/lib/loong64-linux-gnu/girepository-1.0",
+        "/usr/lib/mips64el-linux-gnuabi64/girepository-1.0",
+        "/usr/lib/mips64-linux-gnuabi64/girepository-1.0",
         "/usr/lib/sw64-linux-gnu/girepository-1.0",
         "/usr/lib/sw_64-linux-gnu/girepository-1.0",
         "/usr/lib64/girepository-1.0",

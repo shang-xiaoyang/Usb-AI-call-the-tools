@@ -15,11 +15,11 @@ GO_BUILD_CACHE := $(CURDIR)/debian/.gocache
 GO_BUILD_PATH := $(CURDIR)/debian/.gopath
 GO_BUILD_TMP := $(CURDIR)/debian/.gotmp
 
-LAUNCH_ARCH := $(shell dpkg-architecture -qDEB_HOST_ARCH | sed -e 's/^loongarch64$$/loong64/' -e 's/^sw_64$$/sw64/')
+LAUNCH_ARCH := $(shell dpkg-architecture -qDEB_HOST_ARCH | sed -e 's/^loongarch64$$/loong64/' -e 's/^sw_64$$/sw64/' -e 's/^mips64$$/mips64el/' -e 's/^mips64le$$/mips64el/')
 
 # 原生构建时不强制 GOARCH，让平台 Go 工具链决定（尤其申威等移植工具链）；
-# 交叉构建时按 Debian 架构传入 GOARCH。
-GOARCH_ARG := $(if $(filter $(DEB_BUILD_ARCH),$(DEB_HOST_ARCH)),,GOARCH=$(if $(filter loong64 loongarch64,$(DEB_HOST_ARCH)),loong64,$(DEB_HOST_ARCH)))
+# 交叉构建时按 Debian 架构传入 GOARCH（注意 Debian 的 mips64el 对应 Go 的 mips64le）。
+GOARCH_ARG := $(if $(filter $(DEB_BUILD_ARCH),$(DEB_HOST_ARCH)),,GOARCH=$(shell echo $(DEB_HOST_ARCH) | sed -e 's/^loongarch64$$/loong64/' -e 's/^mips64el$$/mips64le/' -e 's/^mips64$$/mips64le/'))
 
 %:
 	dh $@

@@ -4,6 +4,7 @@
 set -euo pipefail
 
 EMBED_VERSION="__VERSION__"
+PAYLOAD_TAG="__PAYLOAD_TAG__"
 MARKER="__PAYLOAD_BELOW__"
 
 SELF="$(readlink -f "$0")"
@@ -25,6 +26,9 @@ U盘 AI 诊断助手（单文件版）
   .usb-ai-agent/data/sessions/      会话上下文（每个会话一个 .jsonl）
   .usb-ai-agent/data/reports/       诊断报告（Markdown）
   .usb-ai-agent/data/audit.log      工具执行审计日志
+
+支持的 Linux CPU 架构（同一份脚本自动识别）:
+  amd64 / arm64 / loong64（龙芯）/ mips64el（龙芯 MIPS64el）/ sw64（申威）
 
 说明：版本更新后再次运行本文件会自动更新 .usb-ai-agent/ 里的程序，原有配置和会话数据保留。
 EOF
@@ -50,8 +54,9 @@ case "$(uname -m)" in
   x86_64|amd64) CUR_ARCH="amd64" ;;
   aarch64|arm64) CUR_ARCH="arm64" ;;
   loongarch64|loong64) CUR_ARCH="loong64" ;;
+  mips64|mips64el|mips64le) CUR_ARCH="mips64el" ;;
   sw_64|sw64|sunway) CUR_ARCH="sw64" ;;
-  *) echo "当前暂不支持该 CPU 架构: $(uname -m)（支持 amd64 / arm64 / loong64 / sw64）" >&2; exit 1 ;;
+  *) echo "当前暂不支持该 CPU 架构: $(uname -m)（支持 amd64 / arm64 / loong64 / mips64el / sw64）" >&2; exit 1 ;;
 esac
 
 ROOT="$DIR/.usb-ai-agent"
@@ -61,7 +66,7 @@ need_extract=0
 if [ ! -x "$ROOT/launch.sh" ] || [ ! -x "$ROOT/bin/usb-ai-agent-linux-$CUR_ARCH" ]; then
   need_extract=1
 fi
-if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP" 2>/dev/null || true)" != "$EMBED_VERSION" ]; then
+if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP" 2>/dev/null || true)" != "$PAYLOAD_TAG" ]; then
   need_extract=1
 fi
 
@@ -78,7 +83,7 @@ if [ "$need_extract" = "1" ]; then
     exit 1
   fi
   chmod +x "$ROOT/launch.sh" "$ROOT/desktop_app.py" "$ROOT/bin/"* 2>/dev/null || true
-  printf '%s\n' "$EMBED_VERSION" > "$STAMP"
+  printf '%s\n' "$PAYLOAD_TAG" > "$STAMP"
 fi
 
 exec "$ROOT/launch.sh" "$@"

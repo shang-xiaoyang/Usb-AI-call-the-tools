@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# 交叉编译 Linux amd64 / arm64 / loong64 便携版（sw64 可由 prebuilt/ 提供产物）：
+# 构建 Linux 五架构便携版：amd64 / arm64 / loong64 / mips64el / sw64
+#   默认优先使用 prebuilt/ 下由平台按最低 Go 版本编译好的静态二进制；
+#   设置 REBUILD_FROM_SOURCE=1 时，对官方 Go 支持的架构从源码重新编译（sw64 仍使用 prebuilt）。
 #   1. 输出到项目根目录 bin/（让源码目录里的 ./launch.sh 可以直接运行）
 #   2. 同步到 dist/usb-ai-agent/ 并打 tar.gz（复制到 U 盘用）
 set -euo pipefail
@@ -8,34 +10,62 @@ cd "$(dirname "$(readlink -f "$0")")"
 GO_BIN="${GO:-go}"
 VERSION="$(cat VERSION 2>/dev/null || echo 0.1.5)"
 OUT="dist/usb-ai-agent"
+PREBUILT_DIR="${PREBUILT_DIR:-prebuilt}"
+REBUILD_FROM_SOURCE="${REBUILD_FROM_SOURCE:-0}"
+ARCHES="amd64 arm64 loong64 mips64el sw64"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" bin
+rm -f bin/usb-ai-agent-linux-*
 
-build() {
+goarch_for() {
+  case "$1" in
+    amd64) echo "amd64" ;;
+    arm64) echo "arm64" ;;
+    loong64) echo "loong64" ;;
+    mips64el) echo "mips64le" ;;
+    *) echo "" ;;
+  esac
+}
+
+compile_from_source() {
   local goarch="$1" outname="$2"
-  echo "==> 编译 linux/$goarch -> bin/$outname"
+  echo "==> 从源码编译 linux/$goarch -> bin/$outname"
   CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" "$GO_BIN" build \
     -trimpath -tags netgo \
     -ldflags "-s -w -X main.version=$VERSION" \
     -o "bin/$outname" .
+}
+
+build_one() {
+  local suffix="$1"
+  local outname="usb-ai-agent-linux-$suffix"
+  local prebuilt="$PREBUILT_DIR/$outname"
+  if [ "$suffix" = "sw64" ] && [ -n "${SW64_BIN:-}" ]; then
+    prebuilt="$SW64_BIN"
+  fi
+  local goarch
+  goarch="$(goarch_for "$suffix")"
+
+  if [ "$REBUILD_FROM_SOURCE" = "1" ] && [ -n "$goarch" ] && command -v "$GO_BIN" >/dev/null 2>&1; then
+    compile_from_source "$goarch" "$outname"
+  elif [ -f "$prebuilt" ]; then
+    echo "==> 使用平台预编译产物 $suffix -> bin/$outname"
+    cp "$prebuilt" "bin/$outname"
+  elif [ -n "$goarch" ] && command -v "$GO_BIN" >/dev/null 2>&1; then
+    compile_from_source "$goarch" "$outname"
+  else
+    echo "错误：找不到 $outname 的预编译产物（$prebuilt），且无法用 Go（$GO_BIN）编译该架构。" >&2
+    echo "请将平台编译好的 $outname 放入 $PREBUILT_DIR/，或安装支持该架构的 Go 工具链。" >&2
+    exit 1
+  fi
+  chmod +x "bin/$outname"
   cp "bin/$outname" "$OUT/bin/$outname"
 }
 
-build amd64 usb-ai-agent-linux-amd64
-build arm64 usb-ai-agent-linux-arm64
-build loong64 usb-ai-agent-linux-loong64
-
-# 申威 sw_64：Go 官方工具链尚未支持该架构，若提供预编译产物则一并打包。
-# 可放到 prebuilt/usb-ai-agent-linux-sw64，或通过环境变量 SW64_BIN 指定路径。
-SW64_BIN="${SW64_BIN:-prebuilt/usb-ai-agent-linux-sw64}"
-if [ -f "$SW64_BIN" ]; then
-  echo "==> 打包预编译申威产物: $SW64_BIN"
-  cp "$SW64_BIN" "bin/usb-ai-agent-linux-sw64"
-  cp "$SW64_BIN" "$OUT/bin/usb-ai-agent-linux-sw64"
-else
-  echo "==> 未找到申威预编译产物（$SW64_BIN），本次发行包暂不包含 sw64 二进制"
-fi
+for arch in $ARCHES; do
+  build_one "$arch"
+done
 
 cp launch.sh README.md desktop_app.py "$OUT/"
 rm -rf "$OUT/app"
@@ -52,7 +82,7 @@ tar -czf "$TARBALL" -C dist usb-ai-agent
 # 单文件自解压启动器：把运行时压缩包直接附加在脚本末尾（U 盘上只需要放这一个文件）
 SELF="dist/usb-ai-agent.sh"
 rm -f "$SELF"
-sed "s/__VERSION__/$VERSION/g" packaging/selfextract.sh.in > "$SELF"
+sed -e "s/__VERSION__/$VERSION/g" -e "s/__PAYLOAD_TAG__/${VERSION}-5arch/g" packaging/selfextract.sh.in > "$SELF"
 printf '\n%s\n' "__PAYLOAD_BELOW__" >> "$SELF"
 tar -czf - -C "$OUT" . >> "$SELF"
 chmod +x "$SELF"

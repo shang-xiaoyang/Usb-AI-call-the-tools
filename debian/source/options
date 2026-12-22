@@ -1,0 +1,9 @@
+# 发行用平台预编译二进制不进入 Debian 源码包（打包平台始终从源码编译）
+tar-ignore = prebuilt
+tar-ignore = .git
+tar-ignore = dist
+tar-ignore = bin
+extend-diff-ignore = "^prebuilt/"
+extend-diff-ignore = "^\\.git/"
+extend-diff-ignore = "^dist/"
+extend-diff-ignore = "^bin/"
