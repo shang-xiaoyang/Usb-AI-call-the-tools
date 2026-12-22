@@ -24,25 +24,48 @@ const (
 
 	ThemeDark  = "dark"
 	ThemeLight = "light"
+
+	ReasoningCollapsed = "collapsed"
+	ReasoningExpanded  = "expanded"
+	ReasoningHidden    = "hidden"
 )
+
+// ModelProfile 是界面中配置的一个模型档案（可配置多个模型并快速切换）。
+// Config 顶层的 provider/baseUrl/model/apiKey/contextWindow/maxTokens 始终与当前激活的档案保持一致，
+// 以兼容旧版配置、CLI 与现有接口。
+type ModelProfile struct {
+	ID            string `json:"id"`
+	Name          string `json:"name,omitempty"`
+	Provider      string `json:"provider"`
+	APIFmt        string `json:"apiFormat"` // openai | anthropic
+	BaseURL       string `json:"baseUrl"`
+	Model         string `json:"model"`
+	APIKey        string `json:"apiKey"`
+	ContextWindow int    `json:"contextWindow,omitempty"` // 模型上下文窗口（tokens）
+	MaxTokens     int    `json:"maxTokens,omitempty"`     // 最大输出 tokens
+}
 
 // Config 保存在 U 盘根目录的 config.json 中，界面里的设置会实时写回这里。
 type Config struct {
-	Provider          string `json:"provider"`
-	APIFmt            string `json:"apiFormat"` // openai | anthropic
-	BaseURL           string `json:"baseUrl"`
-	Model             string `json:"model"`
-	APIKey            string `json:"apiKey"`
-	Proxy             string `json:"proxy"`
-	SkipTLSVerify     bool   `json:"skipTlsVerify"`
-	PermissionMode    string `json:"permissionMode"` // readonly | ask | auto | full
-	Theme             string `json:"theme"`          // dark | light
-	MaxToolRounds     int    `json:"maxToolRounds"`
-	RequestTimeoutSec int    `json:"requestTimeoutSec"`
-	ShellTimeoutSec   int    `json:"shellTimeoutSec"`
-	MaxOutputChars    int    `json:"maxOutputChars"`
-	ContextCharBudget int    `json:"contextCharBudget"`
-	MaxTokens         int    `json:"maxTokens"`
+	Provider          string         `json:"provider"`
+	APIFmt            string         `json:"apiFormat"` // openai | anthropic
+	BaseURL           string         `json:"baseUrl"`
+	Model             string         `json:"model"`
+	APIKey            string         `json:"apiKey"`
+	Proxy             string         `json:"proxy"`
+	SkipTLSVerify     bool           `json:"skipTlsVerify"`
+	PermissionMode    string         `json:"permissionMode"` // readonly | ask | auto | full
+	Theme             string         `json:"theme"`          // dark | light
+	MaxToolRounds     int            `json:"maxToolRounds"`  // 0 表示不限制
+	RequestTimeoutSec int            `json:"requestTimeoutSec"`
+	ShellTimeoutSec   int            `json:"shellTimeoutSec"`
+	MaxOutputChars    int            `json:"maxOutputChars"`
+	ContextCharBudget int            `json:"contextCharBudget,omitempty"` // 旧版字符预算，已由 contextWindow 取代，仅保留兼容读取
+	ContextWindow     int            `json:"contextWindow"`               // 模型上下文窗口（tokens）
+	MaxTokens         int            `json:"maxTokens"`                   // 最大输出 tokens
+	ReasoningMode     string         `json:"reasoningMode"`               // collapsed | expanded | hidden
+	Models            []ModelProfile `json:"models,omitempty"`
+	ActiveModelID     string         `json:"activeModelId,omitempty"`
 }
 
 func defaultConfig() Config {
@@ -53,12 +76,13 @@ func defaultConfig() Config {
 		Model:             "deepseek-chat",
 		PermissionMode:    ModeAsk,
 		Theme:             ThemeDark,
-		MaxToolRounds:     25,
+		MaxToolRounds:     0, // 0 = 不限制工具调用轮数，直到模型完成任务或用户手动停止
 		RequestTimeoutSec: 180,
 		ShellTimeoutSec:   60,
 		MaxOutputChars:    16000,
-		ContextCharBudget: 100000,
+		ContextWindow:     128000,
 		MaxTokens:         8192,
+		ReasoningMode:     ReasoningCollapsed,
 	}
 }
 
@@ -78,6 +102,24 @@ func validTheme(t string) bool {
 	return t == ThemeDark || t == ThemeLight
 }
 
+func validReasoningMode(m string) bool {
+	switch m {
+	case ReasoningCollapsed, ReasoningExpanded, ReasoningHidden:
+		return true
+	}
+	return false
+}
+
+func reasoningModeLabel(m string) string {
+	switch m {
+	case ReasoningExpanded:
+		return "默认展开"
+	case ReasoningHidden:
+		return "隐藏"
+	}
+	return "折叠显示"
+}
+
 func clampInt(v *int, lo, hi int) {
 	if *v < lo {
 		*v = lo
@@ -85,6 +127,31 @@ func clampInt(v *int, lo, hi int) {
 	if *v > hi {
 		*v = hi
 	}
+}
+
+func normalizeModelProfileFields(mp *ModelProfile) {
+	mp.ID = strings.TrimSpace(mp.ID)
+	mp.Name = strings.TrimSpace(mp.Name)
+	mp.Provider = strings.TrimSpace(mp.Provider)
+	if mp.Provider == "" {
+		mp.Provider = "custom"
+	}
+	mp.APIFmt = strings.ToLower(strings.TrimSpace(mp.APIFmt))
+	if !validFormat(mp.APIFmt) {
+		mp.APIFmt = FormatOpenAI
+	}
+	mp.BaseURL = strings.TrimSpace(mp.BaseURL)
+	mp.Model = strings.TrimSpace(mp.Model)
+	mp.APIKey = strings.TrimSpace(mp.APIKey)
+	defaults := lookupModelDefaults(mp.Provider, mp.Model)
+	if mp.ContextWindow <= 0 {
+		mp.ContextWindow = defaults.ContextWindow
+	}
+	if mp.MaxTokens <= 0 {
+		mp.MaxTokens = defaults.MaxOutputTokens
+	}
+	clampInt(&mp.ContextWindow, 4000, 2000000)
+	clampInt(&mp.MaxTokens, 256, 65536)
 }
 
 func (c *Config) normalize() {
@@ -107,12 +174,116 @@ func (c *Config) normalize() {
 	if !validTheme(c.Theme) {
 		c.Theme = ThemeDark
 	}
-	clampInt(&c.MaxToolRounds, 1, 100)
+	// 0 = 不限制工具调用轮数；负值按 0 处理
+	if c.MaxToolRounds < 0 {
+		c.MaxToolRounds = 0
+	}
+	clampInt(&c.MaxToolRounds, 0, 10000)
 	clampInt(&c.RequestTimeoutSec, 10, 1800)
 	clampInt(&c.ShellTimeoutSec, 1, 300)
 	clampInt(&c.MaxOutputChars, 1000, 100000)
-	clampInt(&c.ContextCharBudget, 4000, 2000000)
-	clampInt(&c.MaxTokens, 256, 65536)
+	c.ReasoningMode = strings.ToLower(strings.TrimSpace(c.ReasoningMode))
+	if !validReasoningMode(c.ReasoningMode) {
+		c.ReasoningMode = ReasoningCollapsed
+	}
+
+	// 旧版单模型配置：未指定上下文窗口/最大输出时，优先沿用 contextCharBudget，再按模型默认值补齐。
+	if len(c.Models) == 0 {
+		if c.ContextWindow <= 0 && c.ContextCharBudget > 0 {
+			c.ContextWindow = c.ContextCharBudget
+		}
+		c.Models = []ModelProfile{{
+			ID:            "default",
+			Provider:      c.Provider,
+			APIFmt:        c.APIFmt,
+			BaseURL:       c.BaseURL,
+			Model:         c.Model,
+			APIKey:        c.APIKey,
+			ContextWindow: c.ContextWindow,
+			MaxTokens:     c.MaxTokens,
+		}}
+		c.ActiveModelID = "default"
+	}
+
+	// 清理模型档案 ID，保证每个档案都有唯一 ID。
+	seenIDs := make(map[string]bool, len(c.Models))
+	for i := range c.Models {
+		id := strings.TrimSpace(c.Models[i].ID)
+		if id == "" || seenIDs[id] {
+			for {
+				id = "m_" + randomHex(4)
+				if !seenIDs[id] {
+					break
+				}
+			}
+		}
+		c.Models[i].ID = id
+		seenIDs[id] = true
+	}
+
+	// 找到当前激活的模型档案；找不到时优先按顶层字段匹配，其次使用第一个档案。
+	activeIdx := -1
+	if strings.TrimSpace(c.ActiveModelID) != "" {
+		for i := range c.Models {
+			if c.Models[i].ID == strings.TrimSpace(c.ActiveModelID) {
+				activeIdx = i
+				break
+			}
+		}
+	}
+	if activeIdx < 0 {
+		for i := range c.Models {
+			if strings.TrimSpace(c.Models[i].Provider) == c.Provider &&
+				strings.TrimSpace(c.Models[i].BaseURL) == c.BaseURL &&
+				strings.TrimSpace(c.Models[i].Model) == c.Model {
+				activeIdx = i
+				break
+			}
+		}
+	}
+	if activeIdx < 0 {
+		activeIdx = 0
+	}
+	c.ActiveModelID = c.Models[activeIdx].ID
+
+	// 顶层字段始终代表当前激活模型，CLI/旧接口修改顶层字段后写回当前档案。
+	c.Models[activeIdx].Provider = c.Provider
+	c.Models[activeIdx].APIFmt = c.APIFmt
+	c.Models[activeIdx].BaseURL = c.BaseURL
+	c.Models[activeIdx].Model = c.Model
+	c.Models[activeIdx].APIKey = c.APIKey
+	c.Models[activeIdx].ContextWindow = c.ContextWindow
+	c.Models[activeIdx].MaxTokens = c.MaxTokens
+
+	for i := range c.Models {
+		normalizeModelProfileFields(&c.Models[i])
+	}
+	active := c.Models[activeIdx]
+	c.Provider = active.Provider
+	c.APIFmt = active.APIFmt
+	c.BaseURL = active.BaseURL
+	c.Model = active.Model
+	c.APIKey = active.APIKey
+	c.ContextWindow = active.ContextWindow
+	c.MaxTokens = active.MaxTokens
+	if c.ContextCharBudget > 0 {
+		clampInt(&c.ContextCharBudget, 4000, 2000000)
+	}
+}
+
+// activeModelIndex 返回当前激活模型档案在 Models 中的下标；没有档案时返回 -1。
+func (c *Config) activeModelIndex() int {
+	if len(c.Models) == 0 {
+		return -1
+	}
+	if c.ActiveModelID != "" {
+		for i := range c.Models {
+			if c.Models[i].ID == c.ActiveModelID {
+				return i
+			}
+		}
+	}
+	return 0
 }
 
 func (c Config) validateForChat() error {

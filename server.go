@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -127,6 +128,43 @@ func (a *App) setTheme(theme string) (Config, error) {
 	return cfg, nil
 }
 
+// setActiveModel 切换当前使用的模型档案并持久化。
+func (a *App) setActiveModel(id string) (Config, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return Config{}, errors.New("缺少模型配置 ID")
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	cfg := a.cfg
+	idx := -1
+	for i := range cfg.Models {
+		if cfg.Models[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Config{}, errors.New("模型配置不存在")
+	}
+	mp := cfg.Models[idx]
+	cfg.ActiveModelID = id
+	cfg.Provider = mp.Provider
+	cfg.APIFmt = mp.APIFmt
+	cfg.BaseURL = mp.BaseURL
+	cfg.Model = mp.Model
+	cfg.APIKey = mp.APIKey
+	cfg.ContextWindow = mp.ContextWindow
+	cfg.MaxTokens = mp.MaxTokens
+	cfg.normalize()
+	if err := saveConfig(a.home, cfg); err != nil {
+		return Config{}, fmt.Errorf("保存配置失败: %w", err)
+	}
+	a.cfg = cfg
+	a.cfgWarning = ""
+	return cfg, nil
+}
+
 func (a *App) beginRun(sessionID string, cancel context.CancelFunc) (*runState, error) {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
@@ -160,6 +198,12 @@ func (a *App) isRunning() bool {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
 	return a.active != nil
+}
+
+func (a *App) sessionRunning(id string) bool {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.active != nil && a.active.sessionID == id
 }
 
 func (a *App) askConfirm(ctx context.Context, emit func(Event), req ConfirmRequest) bool {
@@ -218,12 +262,14 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/providers", a.handleProviders)
 	mux.HandleFunc("/api/config", a.handleConfig)
+	mux.HandleFunc("/api/active-model", a.handleActiveModel)
+	mux.HandleFunc("/api/open-path", a.handleOpenPath)
 	mux.HandleFunc("/api/mode", a.handleMode)
 	mux.HandleFunc("/api/theme", a.handleTheme)
 	mux.HandleFunc("/api/test", a.handleTest)
 	mux.HandleFunc("/api/models", a.handleModels)
 	mux.HandleFunc("/api/sessions", a.handleSessions)
-	mux.HandleFunc("/api/sessions/", a.handleSessionGet)
+	mux.HandleFunc("/api/sessions/", a.handleSession)
 	mux.HandleFunc("/api/chat", a.handleChat)
 	mux.HandleFunc("/api/confirm", a.handleConfirm)
 	mux.HandleFunc("/api/stop", a.handleStop)
@@ -418,6 +464,9 @@ func (a *App) handleTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 测试连接针对表单当前填写的接口参数，不套用已保存的多模型激活配置。
+	cfg.Models = nil
+	cfg.ActiveModelID = ""
 	cfg.normalize()
 	reply, latencyMs, err := TestConnection(cfg)
 	if err != nil {
@@ -437,6 +486,8 @@ func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	cfg.Models = nil
+	cfg.ActiveModelID = ""
 	cfg.normalize()
 	models, err := FetchModels(cfg)
 	if err != nil {
@@ -444,6 +495,30 @@ func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "models": models})
+}
+
+func (a *App) handleActiveModel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if a.isRunning() {
+		writeErr(w, http.StatusConflict, "任务执行中，请先等待完成或点击“停止”后再切换模型")
+		return
+	}
+	cfg, err := a.setActiveModel(req.ID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, a.configResponse(cfg))
 }
 
 func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
@@ -459,37 +534,163 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"sessions": list})
 }
 
-func (a *App) handleSessionGet(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
-		return
-	}
+func (a *App) handleSession(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
 	id = strings.Trim(id, "/")
 	if id == "" || strings.Contains(id, "/") {
 		writeErr(w, http.StatusBadRequest, "缺少会话 ID")
 		return
 	}
-	s, err := a.loadSession(id)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			writeErr(w, http.StatusNotFound, "会话不存在")
+	switch r.Method {
+	case http.MethodGet:
+		s, err := a.loadSession(id)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeErr(w, http.StatusNotFound, "会话不存在")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "读取会话失败: "+err.Error())
 			return
 		}
-		writeErr(w, http.StatusInternalServerError, "读取会话失败: "+err.Error())
+		if s.Messages == nil {
+			s.Messages = []ChatMessage{}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"session": map[string]interface{}{
+				"id":        s.ID,
+				"title":     s.Title,
+				"createdAt": s.CreatedAt,
+				"messages":  s.Messages,
+			},
+		})
+	case http.MethodPatch:
+		if a.sessionRunning(id) {
+			writeErr(w, http.StatusConflict, "当前会话正在执行任务，无法重命名")
+			return
+		}
+		var req struct {
+			Title string `json:"title"`
+		}
+		if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		title := strings.TrimSpace(req.Title)
+		if title == "" {
+			writeErr(w, http.StatusBadRequest, "会话名称不能为空")
+			return
+		}
+		if rs := []rune(title); len(rs) > 80 {
+			title = string(rs[:80])
+		}
+		s, err := a.renameSession(id, title)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeErr(w, http.StatusNotFound, "会话不存在")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "重命名会话失败: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"ok": true,
+			"session": map[string]interface{}{
+				"id":    s.ID,
+				"title": s.Title,
+			},
+		})
+	case http.MethodDelete:
+		if a.sessionRunning(id) {
+			writeErr(w, http.StatusConflict, "当前会话正在执行任务，无法删除")
+			return
+		}
+		if err := a.deleteSession(id); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeErr(w, http.StatusNotFound, "会话不存在")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "删除会话失败: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET/PATCH/DELETE")
+	}
+}
+
+func (a *App) handleOpenPath(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
 		return
 	}
-	if s.Messages == nil {
-		s.Messages = []ChatMessage{}
+	var req struct {
+		Target string `json:"target"`
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"session": map[string]interface{}{
-			"id":        s.ID,
-			"title":     s.Title,
-			"createdAt": s.CreatedAt,
-			"messages":  s.Messages,
-		},
-	})
+	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var target string
+	switch strings.ToLower(strings.TrimSpace(req.Target)) {
+	case "", "data":
+		target = filepath.Join(a.home, "data")
+	case "reports":
+		target = a.reportsDir()
+	case "home", "root":
+		target = a.home
+	default:
+		writeErr(w, http.StatusBadRequest, "不支持打开的目录类型")
+		return
+	}
+	if st, err := os.Stat(target); err != nil || !st.IsDir() {
+		writeErr(w, http.StatusNotFound, "目录不存在: "+target)
+		return
+	}
+	if err := openPathInFileManager(target); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "path": target})
+}
+
+func openPathInFileManager(target string) error {
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return errors.New("当前没有图形桌面（DISPLAY / WAYLAND_DISPLAY 未设置），无法打开文件管理器")
+	}
+	var candidates [][]string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = [][]string{{"open", target}}
+	case "windows":
+		candidates = [][]string{{"explorer", target}}
+	default:
+		candidates = [][]string{
+			{"xdg-open", target},
+			{"nautilus", target},
+			{"dolphin", target},
+			{"thunar", target},
+			{"nemo", target},
+			{"caja", target},
+			{"pcmanfm", target},
+		}
+	}
+	for _, c := range candidates {
+		if len(c) == 0 {
+			continue
+		}
+		if _, err := exec.LookPath(c[0]); err != nil {
+			continue
+		}
+		cmd := exec.Command(c[0], c[1:]...)
+		cmd.Stdout = nil
+		cmd.Stderr = nil
+		cmd.Stdin = nil
+		if err := cmd.Start(); err == nil {
+			go func(cc *exec.Cmd) { _ = cc.Wait() }(cmd)
+			return nil
+		}
+	}
+	return errors.New("未找到可用的文件管理器（xdg-open / nautilus / dolphin / thunar 等）")
 }
 
 func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -500,6 +701,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SessionID string `json:"sessionId"`
 		Message   string `json:"message"`
+		EditIndex *int   `json:"editIndex"`
 	}
 	if err := decodeJSON(w, r, &req, 4<<20); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -524,6 +726,10 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "当前已有任务正在执行，请先等待完成或点击“停止”")
 		return
 	}
+	if req.EditIndex != nil && strings.TrimSpace(req.SessionID) == "" {
+		writeErr(w, http.StatusBadRequest, "编辑消息需要提供会话 ID")
+		return
+	}
 
 	var session *Session
 	created := false
@@ -537,6 +743,17 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if req.EditIndex != nil {
+			idx := *req.EditIndex
+			if idx < 0 || idx >= len(loaded.Messages) {
+				writeErr(w, http.StatusBadRequest, "要编辑的消息不存在")
+				return
+			}
+			if loaded.Messages[idx].Role != "user" {
+				writeErr(w, http.StatusBadRequest, "只能编辑用户消息")
+				return
+			}
+		}
 		session = loaded
 	} else {
 		createdSess, err := a.newSession(msg)
@@ -548,12 +765,6 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		created = true
 	}
 
-	userMsg := ChatMessage{Role: "user", Content: msg, TS: nowMillis()}
-	if err := a.appendMessage(session, userMsg); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	runCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	rs, err := a.beginRun(session.ID, cancel)
@@ -562,6 +773,25 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.endRun(rs)
+
+	titleChanged := false
+	if req.EditIndex != nil {
+		idx := *req.EditIndex
+		newTitle := ""
+		if idx == 0 {
+			newTitle = makeSessionTitle(msg)
+			titleChanged = true
+		}
+		if err := a.truncateSession(session, idx, newTitle); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	userMsg := ChatMessage{Role: "user", Content: msg, TS: nowMillis()}
+	if err := a.appendMessage(session, userMsg); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
@@ -578,7 +808,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	if created {
+	if created || titleChanged {
 		send(Event{Type: "session", SessionID: session.ID, Title: session.Title})
 	}
 

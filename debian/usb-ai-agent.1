@@ -22,9 +22,12 @@ modes. Sessions, Markdown reports and an audit log are stored in the
 data directory (by default
 .IR $XDG_DATA_HOME/usb-ai-agent " or " ~/.local/share/usb-ai-agent ).
 .PP
-By default it opens a desktop application window using Python3,
-PyGObject, GTK3 and WebKit2GTK. If those libraries or a graphical
-display are unavailable it falls back to the local browser interface.
+By default it opens a standalone desktop application window, preferring
+Python3, PyGObject, GTK3 and WebKit2GTK. If WebKit2GTK or Python3 is
+unavailable, it opens a standalone app-style window using an installed
+Chromium-based browser (--app mode) or Firefox (dedicated profile with
+hidden toolbars). Only if no suitable browser is available does it fall
+back to the normal local browser interface or CLI mode.
 .SH OPTIONS
 .TP
 .B -cli, --cli
@@ -55,11 +58,28 @@ Show help.
 .B USB_AGENT_HOME
 Overrides the configuration/data directory.
 .TP
+.B USB_AI_AGENT_RENDER_MODE
+Rendering mode for the desktop window: auto (default), performance or
+compatible. Auto uses native Wayland with hardware acceleration on Wayland
+sessions with a GPU render node and WebKitGTK >= 2.42, and falls back to
+X11 with software rendering otherwise.
+.TP
 .B USB_AI_AGENT_ENABLE_GPU
-Set to 1 to try hardware rendering in the desktop window.
+Set to 1 to try hardware rendering in the desktop window, or 0 to force
+software rendering.
 .TP
 .B USB_AI_AGENT_WAYLAND_NATIVE
-Set to 1 to prefer native Wayland instead of X11/XWayland.
+Set to 1 to prefer native Wayland instead of X11/XWayland, or 0 to disable.
+.TP
+.B USB_AI_AGENT_WINDOW_BACKEND
+Force the window backend: auto (default), webkit, chromium, firefox or browser.
+.TP
+.B USB_AI_AGENT_BROWSER
+Explicit path to a Chromium-based browser or Firefox executable for the
+standalone app-window fallback.
+.TP
+.B USB_AI_AGENT_BROWSER_PROFILE
+Directory for the browser profile used by the app-window fallback.
 .TP
 .B HTTP_PROXY, HTTPS_PROXY
 Optional proxy environment variables for model API requests.

@@ -19,6 +19,9 @@ Description: portable Linux AI troubleshooting assistant
  audit logs on local storage (for example on a USB drive).
  .
  The core is a statically linked Go binary with no runtime dependency on
- Go, glibc development files or Python. Desktop window support uses the
- system Python3 + PyGObject + GTK3 + WebKit2GTK (4.1 or 4.0) runtime and
- falls back to the browser/CLI mode when those libraries are unavailable.
+ Go, glibc development files or Python. The preferred desktop window uses
+ the system Python3 + PyGObject + GTK3 + WebKit2GTK (4.1 or 4.0) runtime.
+ When WebKit2GTK or Python3 is unavailable, the launcher opens a standalone
+ app-style window using an installed Chromium-based browser (--app mode) or
+ Firefox (dedicated profile with hidden toolbars), and only falls back to
+ the normal browser/CLI mode when neither is available.

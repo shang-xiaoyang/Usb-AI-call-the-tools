@@ -15,7 +15,7 @@ show_help() {
 U盘 AI 诊断助手（单文件版）
 
 用法（把本文件放到 U 盘任意目录后执行）:
-  ./usb-ai-agent.sh                 打开桌面应用窗口（默认）
+  ./usb-ai-agent.sh                 打开桌面应用窗口（默认；无 WebKit2 时自动用系统浏览器独立窗口）
   ./usb-ai-agent.sh -cli            终端交互模式
   ./usb-ai-agent.sh -cli "问题"     终端里单次执行一句话
   ./usb-ai-agent.sh -web            浏览器网页模式
@@ -63,7 +63,10 @@ ROOT="$DIR/.usb-ai-agent"
 STAMP="$ROOT/.version"
 
 need_extract=0
-if [ ! -x "$ROOT/launch.sh" ] || [ ! -x "$ROOT/bin/usb-ai-agent-linux-$CUR_ARCH" ]; then
+if [ ! -x "$ROOT/launch.sh" ] || [ ! -f "$ROOT/desktop_app.py" ] \
+   || [ ! -x "$ROOT/bin/usb-ai-agent-linux-$CUR_ARCH" ] \
+   || [ ! -f "$ROOT/app/typelibs/WebKit2-4.1.typelib" ] \
+   || [ ! -f "$ROOT/app/typelibs/WebKit2-4.0.typelib" ]; then
   need_extract=1
 fi
 if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP" 2>/dev/null || true)" != "$PAYLOAD_TAG" ]; then

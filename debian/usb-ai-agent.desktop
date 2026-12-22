@@ -9,3 +9,4 @@ Icon=usb-ai-agent
 Terminal=false
 Categories=System;Utility;Monitor;
 StartupNotify=true
+StartupWMClass=usb-ai-agent

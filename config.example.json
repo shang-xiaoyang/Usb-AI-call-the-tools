@@ -8,10 +8,11 @@
   "skipTlsVerify": false,
   "permissionMode": "ask",
   "theme": "dark",
-  "maxToolRounds": 25,
+  "maxToolRounds": 0,
   "requestTimeoutSec": 180,
   "shellTimeoutSec": 60,
   "maxOutputChars": 16000,
-  "contextCharBudget": 100000,
-  "maxTokens": 8192
+  "contextWindow": 128000,
+  "maxTokens": 8192,
+  "reasoningMode": "collapsed"
 }

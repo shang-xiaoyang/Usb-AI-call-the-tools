@@ -1,19 +1,18 @@
 # prebuilt/ —— 平台预编译静态二进制
 
-这里的 5 个二进制由打包平台按目标系统最低 Go 版本构建，来源于平台导出的
-`usb-ai-agent_0.1.5-2_<arch>.deb`（路径为包内 `/usr/lib/usb-ai-agent/bin/`，版本 0.1.5）。
-`./build.sh` 默认直接使用它们生成目录版和单文件自解压版，因此本机不需要安装 Go，也能保证
-各架构与最低版本目标系统一致。
+这里的二进制由 `CGO_ENABLED=0` 构建，可直接用于便携版打包。`./build.sh` 默认直接使用它们生成目录版和单文件自解压版，因此本机不需要安装 Go。
 
-| 文件 | 目标平台 | 平台 Go 版本 | 大小 |
-|---|---|---|---|
-| `usb-ai-agent-linux-amd64` | Linux x86_64（amd64） | go1.13.8 | 6.6MB |
-| `usb-ai-agent-linux-arm64` | Linux aarch64（arm64） | go1.13.8 | 6.4MB |
-| `usb-ai-agent-linux-loong64` | Linux loongarch64（龙芯） | go1.15.6 | 5.6MB |
-| `usb-ai-agent-linux-mips64el` | Linux mips64el（龙芯 MIPS64el） | go1.13.8 | 6.9MB |
-| `usb-ai-agent-linux-sw64` | Linux sw_64（申威） | go1.18.7 sw1.0.0-SP.1 | 7.2MB |
+| 文件 | 目标平台 | Go 版本 / 来源 | 大小 |
+|---|---|---|---:|
+| `usb-ai-agent-linux-amd64` | Linux x86_64（amd64） | 平台 `.deb` 提取（go1.13.8，0.1.5-7） | 6.7MB |
+| `usb-ai-agent-linux-arm64` | Linux aarch64（arm64） | 平台 `.deb` 提取（go1.13.8，0.1.5-7） | 6.4MB |
+| `usb-ai-agent-linux-loong64` | Linux loongarch64（龙芯） | 平台 `.deb` 提取（go1.15.6，0.1.5-7） | 5.6MB |
+| `usb-ai-agent-linux-mips64el` | Linux mips64el（龙芯 MIPS64el） | 平台 `.deb` 提取（go1.13.8，0.1.5-7） | 7.0MB |
+| `usb-ai-agent-linux-sw64` | Linux sw_64（申威） | 平台 `.deb` 提取（go1.18.7 sw1.0.0-SP.1，0.1.5-7） | 7.3MB |
 
-全部为 `CGO_ENABLED=0` 静态 ELF 可执行文件，不依赖目标系统的动态库。
+> 说明：五个架构均已从平台导出的 0.1.5-7 `.deb` 中提取 `/usr/lib/usb-ai-agent/bin/` 二进制替换。后续平台导出新的对应架构 `.deb` 后，可同样提取替换并执行 `./build.sh`。
+
+全部为 `CGO_ENABLED=0` 静态 ELF 可执行文件，不依赖目标系统动态库。
 
 校验：
 

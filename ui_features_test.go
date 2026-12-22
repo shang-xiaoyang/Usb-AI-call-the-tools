@@ -1,0 +1,259 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func doJSONRequest(t *testing.T, method, url string, body interface{}, out interface{}) int {
+	t.Helper()
+	var payload []byte
+	if body != nil {
+		payload, _ = json.Marshal(body)
+	}
+	req, err := http.NewRequest(method, url, strings.NewReader(string(payload)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		_ = json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
+}
+
+func TestConfigMultiModelNormalizeAndSwitch(t *testing.T) {
+	home := testTempDir(t)
+	app, err := NewApp(home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Provider:       "openai",
+		APIFmt:         FormatOpenAI,
+		BaseURL:        "https://api.openai.com/v1",
+		Model:          "gpt-4o",
+		APIKey:         "k2",
+		PermissionMode: ModeAuto,
+		Theme:          ThemeDark,
+		Models: []ModelProfile{
+			{ID: "a", Name: "DeepSeek", Provider: "deepseek", APIFmt: FormatOpenAI, BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat", APIKey: "k1"},
+			{ID: "b", Name: "OpenAI", Provider: "openai", APIFmt: FormatOpenAI, BaseURL: "https://api.openai.com/v1", Model: "gpt-4o", APIKey: "k2"},
+		},
+		ActiveModelID: "b",
+	}
+	saved, err := app.setConfig(cfg)
+	if err != nil {
+		t.Fatalf("setConfig: %v", err)
+	}
+	if saved.ActiveModelID != "b" || saved.Model != "gpt-4o" || len(saved.Models) != 2 {
+		t.Fatalf("normalized multi-model config = %+v", saved)
+	}
+	if saved.Models[0].ContextWindow <= 0 || saved.Models[1].MaxTokens <= 0 {
+		t.Errorf("model defaults not filled: %+v", saved.Models)
+	}
+
+	switched, err := app.setActiveModel("a")
+	if err != nil {
+		t.Fatalf("setActiveModel: %v", err)
+	}
+	if switched.ActiveModelID != "a" || switched.Provider != "deepseek" || switched.Model != "deepseek-chat" || switched.APIKey != "k1" {
+		t.Fatalf("switched config = %+v", switched)
+	}
+	if switched.Models[1].Provider != "openai" || switched.Models[1].Model != "gpt-4o" {
+		t.Errorf("inactive profile changed unexpectedly: %+v", switched.Models[1])
+	}
+	reloaded, exists, err := loadConfig(home)
+	if err != nil || !exists {
+		t.Fatalf("loadConfig: exists=%v err=%v", exists, err)
+	}
+	if reloaded.ActiveModelID != "a" || len(reloaded.Models) != 2 || reloaded.Models[0].Name != "DeepSeek" {
+		t.Errorf("reloaded config = %+v", reloaded)
+	}
+	if _, err := app.setActiveModel("missing"); err == nil {
+		t.Error("expected error for missing model id")
+	}
+}
+
+func TestLegacyConfigCreatesDefaultModelProfile(t *testing.T) {
+	cfg := Config{
+		Provider:       "deepseek",
+		APIFmt:         FormatOpenAI,
+		BaseURL:        "https://api.deepseek.com/v1",
+		Model:          "deepseek-chat",
+		APIKey:         "k",
+		PermissionMode: ModeAsk,
+		Theme:          ThemeDark,
+	}
+	cfg.normalize()
+	if len(cfg.Models) != 1 || cfg.ActiveModelID == "" || cfg.Models[0].ID != cfg.ActiveModelID {
+		t.Fatalf("legacy config profile = %+v active=%q", cfg.Models, cfg.ActiveModelID)
+	}
+	if cfg.MaxToolRounds != 0 {
+		t.Errorf("default maxToolRounds = %d, want 0 (unlimited)", cfg.MaxToolRounds)
+	}
+}
+
+func TestMultiModelHTTPConfigAndActiveModel(t *testing.T) {
+	home := testTempDir(t)
+	app, err := NewApp(home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(app.routes())
+	registerTestCleanup(ts.Close)
+
+	body := map[string]interface{}{
+		"provider":  "openai",
+		"apiFormat": "openai",
+		"baseUrl":   "https://api.openai.com/v1",
+		"model":     "gpt-4o",
+		"apiKey":    "k2",
+		"models": []map[string]interface{}{
+			{"id": "a", "name": "Cheap", "provider": "deepseek", "apiFormat": "openai", "baseUrl": "https://api.deepseek.com/v1", "model": "deepseek-chat", "apiKey": "k1"},
+			{"id": "b", "name": "Smart", "provider": "openai", "apiFormat": "openai", "baseUrl": "https://api.openai.com/v1", "model": "gpt-4o", "apiKey": "k2"},
+		},
+		"activeModelId": "b",
+	}
+	var resp struct {
+		Config Config `json:"config"`
+	}
+	if code := postJSON(t, ts.URL+"/api/config", body, &resp); code != 200 {
+		t.Fatalf("POST /api/config = %d", code)
+	}
+	if resp.Config.ActiveModelID != "b" || len(resp.Config.Models) != 2 {
+		t.Fatalf("saved config = %+v", resp.Config)
+	}
+	code := doJSONRequest(t, http.MethodPost, ts.URL+"/api/active-model", map[string]interface{}{"id": "a"}, &resp)
+	if code != 200 {
+		t.Fatalf("POST /api/active-model = %d", code)
+	}
+	if resp.Config.ActiveModelID != "a" || resp.Config.Model != "deepseek-chat" {
+		t.Fatalf("active model response = %+v", resp.Config)
+	}
+}
+
+func TestSessionRenameDeleteAndEditResend(t *testing.T) {
+	mock := newMockLLM(t, FormatOpenAI, []mockResponse{
+		{Content: "first reply"},
+		{Content: "edited reply"},
+	})
+	app, ts := setupTestApp(t, ModeFull, mock.URL(), FormatOpenAI)
+
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "原始问题"}, nil)
+	sessionID := mustSessionID(t, events)
+
+	// 重命名
+	code := doJSONRequest(t, http.MethodPatch, ts.URL+"/api/sessions/"+sessionID, map[string]interface{}{"title": "改名后的会话"}, nil)
+	if code != 200 {
+		t.Fatalf("PATCH session = %d", code)
+	}
+	s, err := app.loadSession(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Title != "改名后的会话" {
+		t.Errorf("renamed title = %q", s.Title)
+	}
+	if len(s.Messages) != 2 || s.Messages[0].Role != "user" || s.Messages[1].Role != "assistant" {
+		t.Fatalf("session before edit = %+v", s.Messages)
+	}
+
+	// 编辑首条用户消息并重新发送：旧消息与被截断的回复应被替换
+	events = runChatSSE(t, ts.URL, map[string]interface{}{
+		"sessionId": sessionID,
+		"message":   "编辑后的问题",
+		"editIndex": 0,
+	}, nil)
+	if len(findEvents(events, "error")) > 0 {
+		t.Fatalf("edit chat error: %+v", findEvents(events, "error"))
+	}
+	if got := lastAssistantContent(t, events); got != "edited reply" {
+		t.Errorf("edited assistant content = %q", got)
+	}
+	s, err = app.loadSession(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Messages) != 2 {
+		t.Fatalf("messages after edit = %d (%+v)", len(s.Messages), s.Messages)
+	}
+	if s.Messages[0].Role != "user" || s.Messages[0].Content != "编辑后的问题" {
+		t.Errorf("edited user message = %+v", s.Messages[0])
+	}
+	if s.Messages[1].Role != "assistant" || s.Messages[1].Content != "edited reply" {
+		t.Errorf("edited assistant message = %+v", s.Messages[1])
+	}
+	if s.Title != "编辑后的问题" {
+		t.Errorf("title after editing first message = %q", s.Title)
+	}
+
+	// 非法编辑下标
+	code = postJSON(t, ts.URL+"/api/chat", map[string]interface{}{
+		"sessionId": sessionID,
+		"message":   "bad",
+		"editIndex": 99,
+	}, nil)
+	if code != 400 {
+		t.Errorf("invalid edit index status = %d, want 400", code)
+	}
+
+	// 删除会话
+	code = doJSONRequest(t, http.MethodDelete, ts.URL+"/api/sessions/"+sessionID, nil, nil)
+	if code != 200 {
+		t.Fatalf("DELETE session = %d", code)
+	}
+	if _, err := app.loadSession(sessionID); err == nil {
+		t.Error("session still exists after DELETE")
+	}
+	code = doJSONRequest(t, http.MethodDelete, ts.URL+"/api/sessions/"+sessionID, nil, nil)
+	if code != 404 {
+		t.Errorf("deleting missing session status = %d, want 404", code)
+	}
+}
+
+func TestUnlimitedToolRounds(t *testing.T) {
+	responses := make([]mockResponse, 0, 27)
+	for i := 0; i < 26; i++ {
+		responses = append(responses, mockResponse{ToolName: "get_system_info", ToolArgs: `{}`})
+	}
+	responses = append(responses, mockResponse{Content: "done after many rounds"})
+	mock := newMockLLM(t, FormatOpenAI, responses)
+	app, ts := setupTestApp(t, ModeAuto, mock.URL(), FormatOpenAI)
+
+	cfg := app.getConfig()
+	cfg.MaxToolRounds = 0
+	if _, err := app.setConfig(cfg); err != nil {
+		t.Fatalf("setConfig unlimited rounds: %v", err)
+	}
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"message": "keep going"}, nil)
+	if len(findEvents(events, "error")) > 0 {
+		t.Fatalf("unexpected error with unlimited rounds: %+v", findEvents(events, "error"))
+	}
+	if got := lastAssistantContent(t, events); got != "done after many rounds" {
+		t.Errorf("final content = %q", got)
+	}
+}
+
+func TestOpenPathRejectsUnknownTarget(t *testing.T) {
+	home := testTempDir(t)
+	app, err := NewApp(home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(app.routes())
+	registerTestCleanup(ts.Close)
+	code := postJSON(t, ts.URL+"/api/open-path", map[string]interface{}{"target": "secret"}, nil)
+	if code != 400 {
+		t.Errorf("unknown open-path target status = %d, want 400", code)
+	}
+}

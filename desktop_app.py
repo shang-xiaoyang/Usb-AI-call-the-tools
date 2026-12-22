@@ -2,16 +2,17 @@
 # -*- coding: utf-8 -*-
 """U盘 AI 诊断助手 —— 桌面应用窗口（GTK 3 + WebKit2 嵌入现有网页界面）。
 
-由 launch.sh 默认调用：在独立应用窗口中打开对话界面，不依赖浏览器。
+由 launch.sh 默认调用：优先在 GTK3 + WebKit2 独立应用窗口中打开对话界面。
 窗口本身只负责：
   1. 启动本地 Go 服务（随机空闲端口，仅监听 127.0.0.1）；
   2. 用 WebKit2.WebView 加载 http://127.0.0.1:<port>/ 并显示在桌面窗口里；
   3. 关闭窗口时自动停止本地服务。
 接口配置、对话、工具确认、历史会话等全部沿用现有网页界面与 U 盘数据目录。
 
-退出码约定（供 launch.sh 判断是否回退到浏览器模式）：
+退出码约定（供 launch.sh 判断后续回退方案）：
   0   正常退出
-  3   当前环境缺少图形界面或 WebKit2 运行库（无法创建窗口）
+  3   当前环境缺少图形界面或 WebKit2 运行库；launch.sh 会改用系统浏览器的
+      独立应用窗口模式（Chromium --app / Firefox 专用窗口），无需安装 WebKit2
   4   本地服务启动失败
 """
 
@@ -28,25 +29,132 @@ import urllib.request
 EXIT_NO_GUI = 3
 EXIT_SERVER = 4
 
+APP_ID = "usb-ai-agent"
+APP_NAME = "U盘 AI 诊断助手"
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 URL_RE = re.compile(r"http://127\.0\.0\.1:\d+")
 
 
-def configure_rendering_env():
-    """在初始化 GTK / WebKit 之前设置软件渲染环境。
+RENDER_MODE = "compatible"
+RENDER_GPU = False
+RENDER_WAYLAND = False
 
-    部分国产 ARM 设备 + UKUI/Wayland 环境下，GTK3 + WebKitGTK 的 GL/DMABUF
-    加速合成会出现界面闪烁、白块或花屏。默认：
-      1) 优先使用 X11（XWayland）后端；需要 Wayland 原生后端可设 USB_AI_AGENT_WAYLAND_NATIVE=1
-      2) 强制 WebKit 软件渲染（禁用 DMABUF 渲染器与加速合成），并让 GTK 不走 GL；
-         需要硬件加速可设 USB_AI_AGENT_ENABLE_GPU=1
+
+def _env_flag(name):
+    """读取布尔环境变量：未设置返回 None；1/true/yes/on 为 True，0/false/no/off 为 False。"""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _webkit_version():
+    """不初始化 GTK 的情况下探测 WebKitGTK 运行库版本，用于决定默认渲染模式。"""
+    try:
+        import ctypes
+        import ctypes.util
+
+        for name in ("webkit2gtk-4.1", "webkit2gtk-4.0"):
+            libname = ctypes.util.find_library(name)
+            if not libname:
+                continue
+            try:
+                lib = ctypes.CDLL(libname)
+                major = lib.webkit_get_major_version()
+                minor = lib.webkit_get_minor_version()
+                return (int(major), int(minor))
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return (0, 0)
+
+
+def _wayland_socket_available():
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if not display:
+        return False
+    if os.path.isabs(display):
+        return os.path.exists(display)
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    return bool(runtime and os.path.exists(os.path.join(runtime, display)))
+
+
+def _gpu_render_node_available():
+    try:
+        for node in glob.glob("/dev/dri/renderD*"):
+            if os.access(node, os.R_OK | os.W_OK):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def configure_rendering_env():
+    """在初始化 GTK / WebKit 之前决定窗口渲染后端。
+
+    历史兼容模式（compatible）强制 X11 + 软件渲染，用于规避旧版
+    WebKitGTK/国产 ARM 桌面下 GL/DMABUF 合成出现的闪烁、白块或花屏；
+    性能模式（performance）优先使用 Wayland 原生后端并启用硬件加速。
+
+    默认自动选择：
+      - Wayland 会话 + 可用的 GPU 渲染节点 + WebKitGTK >= 2.42：性能模式；
+      - 其余情况（如旧版 WebKitGTK 4.0/2.38）：兼容模式（X11 + 软件渲染）。
+
+    可用环境变量覆盖：
+      USB_AI_AGENT_RENDER_MODE=auto|performance|compatible
+      USB_AI_AGENT_ENABLE_GPU=1/0
+      USB_AI_AGENT_WAYLAND_NATIVE=1/0
     """
-    if not os.environ.get("USB_AI_AGENT_ENABLE_GPU"):
+    global RENDER_MODE, RENDER_GPU, RENDER_WAYLAND
+
+    mode_opt = os.environ.get("USB_AI_AGENT_RENDER_MODE", "").strip().lower()
+    gpu_opt = _env_flag("USB_AI_AGENT_ENABLE_GPU")
+    wayland_opt = _env_flag("USB_AI_AGENT_WAYLAND_NATIVE")
+    wayland_session = _wayland_socket_available()
+
+    if mode_opt in ("performance", "gpu", "wayland"):
+        performance = True
+    elif mode_opt in ("compatible", "software", "safe"):
+        performance = False
+    elif gpu_opt is True:
+        performance = True
+    elif gpu_opt is False:
+        performance = False
+    else:
+        version = _webkit_version()
+        performance = (
+            wayland_session
+            and _gpu_render_node_available()
+            and version >= (2, 42)
+        )
+
+    RENDER_GPU = bool(performance or gpu_opt is True)
+    RENDER_WAYLAND = bool(wayland_session and (performance or wayland_opt is True))
+    if RENDER_GPU:
+        RENDER_MODE = "performance"
+        # 清掉可能从桌面环境继承的禁用项，确保使用硬件加速与 DMABUF 合成
+        for key in (
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "WEBKIT_DISABLE_COMPOSITING_MODE",
+            "GDK_GL",
+        ):
+            os.environ.pop(key, None)
+        if RENDER_WAYLAND:
+            os.environ["GDK_BACKEND"] = "wayland"
+        elif os.environ.get("DISPLAY") and wayland_opt is not True:
+            os.environ["GDK_BACKEND"] = "x11"
+    else:
+        RENDER_MODE = "compatible"
         os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
         os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
         os.environ.setdefault("GDK_GL", "disable")
-    if os.environ.get("DISPLAY") and not os.environ.get("USB_AI_AGENT_WAYLAND_NATIVE"):
-        os.environ["GDK_BACKEND"] = "x11"
+        if RENDER_WAYLAND:
+            # 显式使用 Wayland 原生后端时必须覆盖桌面环境继承的 GDK_BACKEND=x11
+            os.environ["GDK_BACKEND"] = "wayland"
+        elif os.environ.get("DISPLAY"):
+            os.environ["GDK_BACKEND"] = "x11"
 
 
 configure_rendering_env()
@@ -120,6 +228,16 @@ def font_css_script(family, root_px):
     return "(function(){try{var r=document.documentElement;" + "".join(parts) + "}catch(e){}})();"
 
 
+def software_effect_script():
+    """软件渲染模式下减少重绘开销（关闭渐变背景、阴影、过渡/弹窗动画）。"""
+    return (
+        "(function(){try{"
+        "var add=function(){if(document.documentElement){document.documentElement.classList.add('reduce-effects');}};"
+        "if(document.documentElement){add();}else{document.addEventListener('DOMContentLoaded',add,{once:true});}"
+        "}catch(e){}})();"
+    )
+
+
 def attach_font_sync(webview, WebKit2, Gtk):
     """把系统字体/字号注入 WebView，并在系统字体设置变化时实时刷新。"""
     refresh = lambda *_args: None
@@ -173,6 +291,112 @@ def log(msg):
     sys.stderr.flush()
 
 
+def _desktop_exec_arg(path):
+    """按 Desktop Entry 规范给 Exec= 的参数加引号并转义字段码。"""
+    if re.match(r"^[A-Za-z0-9_./:+-]+$", path):
+        arg = path
+    else:
+        arg = '"' + re.sub(r'(["`$\\])', r"\\\1", path) + '"'
+    return arg.replace("%", "%%")
+
+
+def _system_desktop_entry_exists():
+    """检查系统级安装（deb）是否已有 usb-ai-agent.desktop。"""
+    data_home = os.path.abspath(
+        os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    )
+    data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    for base in data_dirs.split(os.pathsep):
+        if not base:
+            continue
+        base = os.path.abspath(base)
+        if base == data_home:
+            continue
+        if os.path.isfile(os.path.join(base, "applications", APP_ID + ".desktop")):
+            return True
+    return False
+
+
+def ensure_desktop_integration():
+    """确保任务栏能按 usb-ai-agent 识别窗口和图标。
+
+    Wayland 以及 GNOME/UKUI 等桌面的任务栏不会读取 X11 的 _NET_WM_ICON，
+    而是用 WM_CLASS / app_id 匹配 .desktop 文件并读取其中的 Icon=。
+    deb 包已经安装了系统级 desktop 文件与图标；U 盘/源码运行时这里补一份
+    用户级 desktop 文件并把图标安装到用户 hicolor 主题，避免匹配到 python3
+    的 desktop 文件而显示 Python 图标。
+    """
+    try:
+        icon_path = os.path.join(SCRIPT_DIR, "app", "icon.png")
+        if not os.path.isfile(icon_path) or _system_desktop_entry_exists():
+            return
+        data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(
+            os.path.expanduser("~"), ".local", "share"
+        )
+        apps_dir = os.path.join(data_home, "applications")
+        icon_dir = os.path.join(data_home, "icons", "hicolor", "256x256", "apps")
+        os.makedirs(apps_dir, exist_ok=True)
+        os.makedirs(icon_dir, exist_ok=True)
+
+        installed_icon = os.path.join(icon_dir, APP_ID + ".png")
+        try:
+            with open(icon_path, "rb") as src:
+                icon_data = src.read()
+            same_icon = False
+            try:
+                with open(installed_icon, "rb") as old:
+                    same_icon = old.read() == icon_data
+            except Exception:
+                pass
+            if not same_icon:
+                with open(installed_icon, "wb") as dst:
+                    dst.write(icon_data)
+            icon_value = APP_ID
+        except Exception:
+            icon_value = icon_path
+
+        launcher = os.path.join(SCRIPT_DIR, "launch.sh")
+        if os.path.isfile(launcher) and os.access(launcher, os.X_OK):
+            exec_value = _desktop_exec_arg(launcher)
+        else:
+            exec_value = _desktop_exec_arg(sys.executable) + " " + _desktop_exec_arg(
+                os.path.abspath(__file__)
+            )
+
+        content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Version=1.0\n"
+            "Name=" + APP_NAME + "\n"
+            "Name[en_US]=USB AI Diagnostic Assistant\n"
+            "Comment=Portable Linux AI troubleshooting assistant\n"
+            "Comment[zh_CN]=U盘 Linux AI 现场排查助手\n"
+            "Exec=" + exec_value + "\n"
+            "Icon=" + icon_value + "\n"
+            "Terminal=false\n"
+            "Categories=System;Utility;Monitor;\n"
+            "StartupNotify=true\n"
+            "StartupWMClass=" + APP_ID + "\n"
+        )
+        target = os.path.join(apps_dir, APP_ID + ".desktop")
+        try:
+            with open(target, "r", encoding="utf-8") as f:
+                if f.read() == content:
+                    return
+        except Exception:
+            pass
+        tmp = target + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(content)
+        try:
+            os.chmod(tmp, 0o644)
+        except Exception:
+            pass
+        os.replace(tmp, target)
+    except Exception:
+        pass
+
+
 def default_bin():
     import platform
 
@@ -192,8 +416,41 @@ def default_bin():
     return os.path.join(SCRIPT_DIR, "bin", "usb-ai-agent-linux-" + arch)
 
 
+# 每个 WebKit2GTK 分支对应的 GI typelib 文件；4.0 与 4.1 的命名空间/依赖不同，
+# 必须按本机实际运行库版本分别检查，不能只看系统里有没有任意一个 WebKit2 typelib。
+TYPELIB_FILES = {
+    "4.1": (
+        "WebKit2-4.1.typelib",
+        "WebKit2WebExtension-4.1.typelib",
+        "JavaScriptCore-4.1.typelib",
+        "Soup-3.0.typelib",
+    ),
+    "4.0": (
+        "WebKit2-4.0.typelib",
+        "WebKit2WebExtension-4.0.typelib",
+        "JavaScriptCore-4.0.typelib",
+        "Soup-2.4.typelib",
+        "SoupGNOME-2.4.typelib",
+    ),
+}
+
+
+def _missing_typelibs(dirs, names):
+    """返回在给定目录集合中找不到的 typelib 文件列表。"""
+    missing = []
+    for name in names:
+        found = False
+        for d in dirs:
+            if d and os.path.exists(os.path.join(d, name)):
+                found = True
+                break
+        if not found:
+            missing.append(name)
+    return missing
+
+
 def prepare_gi_typelibs():
-    """系统有 WebKit2 typelib 时优先用系统自带；没有则使用随包携带的 typelibs。"""
+    """按本机 WebKit2 运行库版本检查系统 typelib；对应版本缺失时启用随包 typelibs。"""
     system_dirs = [
         "/usr/lib/aarch64-linux-gnu/girepository-1.0",
         "/usr/lib/x86_64-linux-gnu/girepository-1.0",
@@ -209,22 +466,37 @@ def prepare_gi_typelibs():
         "/usr/lib/riscv64-linux-gnu/girepository-1.0",
     ]
     extra = os.environ.get("GI_TYPELIB_PATH", "")
-    if extra:
-        system_dirs = extra.split(os.pathsep) + system_dirs
+    extra_dirs = [d for d in extra.split(os.pathsep) if d]
+    if extra_dirs:
+        system_dirs = extra_dirs + system_dirs
     # 自动发现 Debian multiarch 目录（loongarch64 / sw_64 / loong64 等）
     for pat in ("/usr/lib/*/girepository-1.0", "/usr/lib64/girepository-1.0"):
         for d in glob.glob(pat):
             if d not in system_dirs:
                 system_dirs.append(d)
-    for d in system_dirs:
-        if d and (
-            os.path.exists(os.path.join(d, "WebKit2-4.1.typelib"))
-            or os.path.exists(os.path.join(d, "WebKit2-4.0.typelib"))
-        ):
-            return
+
     bundled = os.path.join(SCRIPT_DIR, "app", "typelibs")
-    if os.path.isdir(bundled):
-        os.environ["GI_TYPELIB_PATH"] = bundled + ((os.pathsep + extra) if extra else "")
+    need_bundled = []
+    for ver in webkit_runtime_versions():
+        names = TYPELIB_FILES.get(ver)
+        if not names:
+            continue
+        missing = _missing_typelibs(system_dirs, names)
+        if not missing:
+            continue
+        if not os.path.isdir(bundled):
+            log("系统缺少 WebKit2 %s typelib：%s" % (ver, ", ".join(missing)))
+            continue
+        bundled_missing = _missing_typelibs([bundled], names)
+        if bundled_missing:
+            log("系统缺少 WebKit2 %s typelib（%s），随包目录也缺少：%s" % (
+                ver, ", ".join(missing), ", ".join(bundled_missing)))
+            continue
+        need_bundled.append(ver)
+    if need_bundled:
+        if bundled not in extra_dirs:
+            os.environ["GI_TYPELIB_PATH"] = bundled + ((os.pathsep + extra) if extra else "")
+        log("系统缺少 WebKit2 %s typelib，使用随包 app/typelibs" % "/".join(need_bundled))
 
 
 def webkit_runtime_versions():
@@ -421,12 +693,33 @@ def main():
     if not os.environ.get("XDG_RUNTIME_DIR"):
         # 部分精简桌面环境需要，缺失时给个安全默认值（不影响正常桌面）
         pass
+    backend_label = "Wayland 原生" if RENDER_WAYLAND else ("X11/XWayland" if os.environ.get("GDK_BACKEND") == "x11" else "系统默认")
+    log("渲染模式：%s（%s，%s）" % (
+        RENDER_MODE,
+        backend_label,
+        "硬件加速" if RENDER_GPU else "软件渲染",
+    ))
+
+    if not opts["probe"] and not opts["screenshot"]:
+        ensure_desktop_integration()
 
     prepare_gi_typelibs()
     gui = import_gui()
     if gui is None:
         return EXIT_NO_GUI
     gi, Gtk, Gdk, GLib, WebKit2 = gui
+
+    # 统一应用身份：X11 的 WM_CLASS / Wayland 的 app_id 都使用 usb-ai-agent，
+    # 与 usb-ai-agent.desktop（及 StartupWMClass）对应，避免任务栏回退成 Python 图标。
+    try:
+        GLib.set_prgname(APP_ID)
+        GLib.set_application_name(APP_NAME)
+    except Exception:
+        pass
+    try:
+        Gdk.set_program_class(APP_ID)
+    except Exception:
+        pass
 
     # 先确认显示连接可用（Wayland / X11）
     try:
@@ -459,13 +752,17 @@ def main():
     theme = read_theme(opts["home"])
     bg_hex = "#f3f6fa" if theme == "light" else "#0b1015"
 
-    win = Gtk.Window(title="U盘 AI 诊断助手")
+    win = Gtk.Window(title=APP_NAME)
     win.set_default_size(opts["size"][0], opts["size"][1])
     win.set_size_request(640, 480)
     win.set_position(Gtk.WindowPosition.CENTER)
 
     icon_path = os.path.join(SCRIPT_DIR, "app", "icon.png")
     if os.path.exists(icon_path):
+        try:
+            Gtk.Window.set_default_icon_from_file(icon_path)
+        except Exception:
+            pass
         try:
             win.set_icon_from_file(icon_path)
         except Exception:
@@ -487,18 +784,32 @@ def main():
     webview = WebKit2.WebView()
     # 在页面渲染前注入系统字体/字号变量，避免启动时文字大小跳变
     refresh_font_vars = attach_font_sync(webview, WebKit2, Gtk)
+    if not RENDER_GPU:
+        try:
+            ucm = webview.get_user_content_manager()
+            ucm.add_script(
+                WebKit2.UserScript.new(
+                    software_effect_script(),
+                    WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                    WebKit2.UserScriptInjectionTime.START,
+                    None,
+                    None,
+                )
+            )
+        except Exception:
+            pass
     try:
         settings = webview.get_settings()
         for prop, val in (
             ("enable-developer-extras", True),
-            ("enable-smooth-scrolling", True),
+            ("enable-smooth-scrolling", bool(RENDER_GPU)),
             ("enable-page-cache", False),
         ):
             try:
                 settings.set_property(prop, val)
             except Exception:
                 pass
-        if not os.environ.get("USB_AI_AGENT_ENABLE_GPU"):
+        if not RENDER_GPU:
             # 软件渲染：不使用硬件加速合成 / WebGL / 加速画布，彻底规避白块与闪烁
             # WebKit2GTK 2.28（4.0）没有 HardwareAccelerationPolicy，低版本逐项忽略
             try:

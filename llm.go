@@ -294,11 +294,26 @@ func openAIMessages(system string, msgs []ChatMessage) []map[string]interface{} 
 	return out
 }
 
+func openAIUseMaxCompletionTokens(cfg Config) bool {
+	if cfg.Provider != "openai" {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(cfg.Model))
+	return strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "o1") || strings.HasPrefix(m, "o3") || strings.HasPrefix(m, "o4")
+}
+
 func streamOpenAI(ctx context.Context, client *http.Client, cfg Config, system string, msgs []ChatMessage, tools []ToolSpec, cb StreamCallbacks) (*LLMResponse, error) {
 	payload := map[string]interface{}{
 		"model":    cfg.Model,
 		"messages": openAIMessages(system, msgs),
 		"stream":   true,
+	}
+	if cfg.MaxTokens > 0 {
+		if openAIUseMaxCompletionTokens(cfg) {
+			payload["max_completion_tokens"] = cfg.MaxTokens
+		} else {
+			payload["max_tokens"] = cfg.MaxTokens
+		}
 	}
 	if len(tools) > 0 {
 		ts := make([]map[string]interface{}, 0, len(tools))

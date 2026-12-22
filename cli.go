@@ -218,6 +218,7 @@ func (c *cliUI) printFullStatus() {
 	fmt.Fprintf(c.out, "  API 格式: %s\n", apiFormatLabel(cfg.APIFmt))
 	fmt.Fprintf(c.out, "  Base URL: %s\n", cfg.BaseURL)
 	fmt.Fprintf(c.out, "  模型: %s\n", cfg.Model)
+	fmt.Fprintf(c.out, "  上下文窗口: %d tokens · 最大输出: %d tokens · 思考过程: %s\n", cfg.ContextWindow, cfg.MaxTokens, reasoningModeLabel(cfg.ReasoningMode))
 	fmt.Fprintf(c.out, "  API Key: %s\n", maskKey(cfg.APIKey))
 	if cfg.Proxy != "" {
 		fmt.Fprintf(c.out, "  代理: %s\n", cfg.Proxy)
@@ -270,12 +271,18 @@ func (c *cliUI) handleCommand(line string) (quit bool) {
 			return false
 		}
 		cfg := c.app.getConfig()
-		cfg.Model = rest
+		if rest != cfg.Model {
+			d := lookupModelDefaults(cfg.Provider, rest)
+			cfg.Model = rest
+			cfg.ContextWindow = d.ContextWindow
+			cfg.MaxTokens = d.MaxOutputTokens
+		}
 		if _, err := c.app.setConfig(cfg); err != nil {
 			fmt.Fprintln(c.out, c.paint("31", "切换失败："+err.Error()))
 			return false
 		}
-		fmt.Fprintf(c.out, "%s 模型已切换为：%s\n", c.paint("32", "✓"), rest)
+		fmt.Fprintf(c.out, "%s 模型已切换为：%s（上下文 %d tokens · 最大输出 %d tokens）\n",
+			c.paint("32", "✓"), rest, cfg.ContextWindow, cfg.MaxTokens)
 	case "/status", "/config":
 		c.printFullStatus()
 	case "/settings":
@@ -650,11 +657,22 @@ func (c *cliUI) settingsWizard(firstRun bool) (bool, error) {
 	cfg.APIKey = newKey
 	cfg.Proxy = proxy
 	cfg.PermissionMode = mode
+	// 首次配置、切换服务商/模型或旧配置缺少字段时，按模型默认值填入上下文窗口与最大输出
+	if firstRun || providerID != cur.Provider || model != cur.Model || cfg.ContextWindow <= 0 || cfg.MaxTokens <= 0 {
+		d := lookupModelDefaults(providerID, model)
+		if firstRun || providerID != cur.Provider || model != cur.Model || cfg.ContextWindow <= 0 {
+			cfg.ContextWindow = d.ContextWindow
+		}
+		if firstRun || providerID != cur.Provider || model != cur.Model || cfg.MaxTokens <= 0 {
+			cfg.MaxTokens = d.MaxOutputTokens
+		}
+	}
 	saved, err := c.app.setConfig(cfg)
 	if err != nil {
 		return false, fmt.Errorf("配置校验失败：%w", err)
 	}
 	fmt.Fprintln(c.out, c.paint("32", "✓ 配置已保存: "+configPath(c.app.home)))
+	fmt.Fprintln(c.out, c.dim(fmt.Sprintf("  上下文窗口 %d tokens · 最大输出 %d tokens（可在 config.json 中调整）", saved.ContextWindow, saved.MaxTokens)))
 
 	if ok, perr := c.promptYN("是否测试连接？[Y/n]: ", true); perr == nil && ok {
 		fmt.Fprint(c.out, "正在测试连接… ")
@@ -831,6 +849,9 @@ func (p *cliPrinter) handle(ev Event) {
 		p.roundBuf.Reset()
 
 	case "reasoning":
+		if p.ui.app.getConfig().ReasoningMode == ReasoningHidden {
+			return
+		}
 		if !p.roundReason {
 			p.newlineIfNeeded()
 			if p.ui.color {

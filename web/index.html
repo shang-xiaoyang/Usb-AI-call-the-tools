@@ -57,9 +57,13 @@
             <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>
             <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>
           </button>
-          <button class="model-badge" id="modelBadge" type="button" title="点击修改接口与模型设置">
-            <span class="dot"></span><span id="modelBadgeText">未配置</span>
-          </button>
+          <div class="model-switcher" id="modelSwitcher">
+            <button class="model-badge" id="modelBadge" type="button" title="切换或管理模型">
+              <span class="dot"></span><span id="modelBadgeText">未配置</span>
+              <span class="model-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="model-menu" id="modelMenu" hidden></div>
+          </div>
           <label class="mode-picker" title="权限模式">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
             <select id="modeSelect" aria-label="权限模式">
@@ -105,6 +109,20 @@
         </button>
       </div>
       <div class="modal-body">
+        <div class="model-manager">
+          <div class="model-manager-head">
+            <div>
+              <label>已配置模型</label>
+              <div class="form-note">可添加多个模型并列管理；点击卡片切换编辑，右上角模型按钮可随时切换当前使用模型。</div>
+            </div>
+            <button class="ghost-btn small" id="addModelBtn" type="button">+ 添加模型</button>
+          </div>
+          <div class="model-cards" id="modelCards"></div>
+        </div>
+        <div class="form-row">
+          <label for="profileNameInput">配置名称（可选）</label>
+          <input id="profileNameInput" placeholder="例如：DeepSeek 主力 / 内网备用网关" autocomplete="off" spellcheck="false">
+        </div>
         <div class="form-row">
           <label for="providerSelect">服务商预设</label>
           <select id="providerSelect"></select>
@@ -140,6 +158,23 @@
           </div>
           <div class="form-note">Key 会保存在 U 盘的 config.json（权限 600）。U 盘可能遗失，建议使用单独的、设置限额的 Key。</div>
         </div>
+        <div class="form-row model-defaults-row">
+          <div class="model-defaults-head">
+            <label>模型默认参数（上下文与输出）</label>
+            <button class="ghost-btn small" id="resetModelDefaultsBtn" type="button">恢复模型默认</button>
+          </div>
+          <div class="form-grid">
+            <div class="form-row">
+              <label for="contextWindowInput">上下文窗口（tokens）</label>
+              <input id="contextWindowInput" type="number" min="4000" max="2000000" step="1000">
+            </div>
+            <div class="form-row">
+              <label for="maxTokensInput">最大输出（tokens）</label>
+              <input id="maxTokensInput" type="number" min="256" max="65536" step="256">
+            </div>
+          </div>
+          <div class="form-note" id="modelDefaultsHint"></div>
+        </div>
         <div class="form-row theme-row">
           <label for="themeSelect">界面主题</label>
           <select id="themeSelect">
@@ -147,6 +182,15 @@
             <option value="light">浅色背景</option>
           </select>
           <div class="form-note">也可以点击右上角的太阳 / 月亮按钮快速切换，选择后立即预览；保存后下次启动自动沿用。</div>
+        </div>
+        <div class="form-row theme-row">
+          <label for="reasoningModeSelect">思考过程显示</label>
+          <select id="reasoningModeSelect">
+            <option value="collapsed">折叠显示（点击展开 / 收起）</option>
+            <option value="expanded">默认展开（可点击收起）</option>
+            <option value="hidden">隐藏思考过程</option>
+          </select>
+          <div class="form-note">控制模型返回的思考过程（reasoning / thinking）：可折叠显示、默认展开或隐藏；每条回复中的思考过程也可单独点击展开 / 收起。</div>
         </div>
         <details class="advanced">
           <summary>高级设置</summary>
@@ -164,20 +208,13 @@
               <input id="shellTimeoutInput" type="number" min="1" max="300" step="1">
             </div>
             <div class="form-row">
-              <label for="maxRoundsInput">最大工具调用轮数</label>
-              <input id="maxRoundsInput" type="number" min="1" max="100" step="1">
+              <label for="maxRoundsInput">最大工具调用轮数（0 = 不限制）</label>
+              <input id="maxRoundsInput" type="number" min="0" max="10000" step="1">
+              <div class="form-note">默认 0（不限制），模型可持续调用工具直到完成任务或手动停止；需要限制时再填写正数。</div>
             </div>
             <div class="form-row">
               <label for="maxOutputInput">工具输出上限（字符）</label>
               <input id="maxOutputInput" type="number" min="1000" max="100000" step="1000">
-            </div>
-            <div class="form-row">
-              <label for="contextBudgetInput">上下文预算（字符）</label>
-              <input id="contextBudgetInput" type="number" min="4000" max="2000000" step="10000">
-            </div>
-            <div class="form-row">
-              <label for="maxTokensInput">最大输出 tokens（Anthropic）</label>
-              <input id="maxTokensInput" type="number" min="256" max="65536" step="256">
             </div>
             <div class="form-row checkbox-row">
               <label class="checkbox-label"><input id="skipTlsInput" type="checkbox"> 跳过 TLS 证书校验（仅内网自签名网关）</label>
@@ -217,6 +254,25 @@
       </div>
     </div>
   </div>
+
+  <!-- 通用确认弹窗（重命名 / 删除会话等） -->
+  <div class="modal-backdrop" id="actionConfirmModal" hidden>
+    <div class="modal action-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="actionConfirmTitle">
+      <div class="modal-head">
+        <h2 id="actionConfirmTitle">确认操作</h2>
+      </div>
+      <div class="modal-body">
+        <p class="action-confirm-message" id="actionConfirmMessage"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost-btn" id="actionConfirmCancelBtn" type="button">取消</button>
+        <button class="primary-btn" id="actionConfirmOkBtn" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右键菜单 -->
+  <div class="context-menu" id="contextMenu" hidden></div>
 
   <div class="toast-container" id="toastContainer"></div>
   <script src="/app.js" defer></script>

@@ -201,6 +201,102 @@ func (a *App) appendMessage(s *Session, m ChatMessage) error {
 	return nil
 }
 
+// writeSessionFile 原子重写整个会话 JSONL（编辑消息、重命名等需要改写历史时使用）。
+func (a *App) writeSessionFile(s *Session) error {
+	if strings.TrimSpace(s.ID) == "" {
+		return errors.New("缺少会话 ID")
+	}
+	if s.path == "" {
+		s.path = filepath.Join(a.sessionsDir(), s.ID+".jsonl")
+	}
+	if err := a.ensureDataDirs(); err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+	}
+	w := bufio.NewWriter(f)
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+	}
+	writeEnv := func(typ string, data interface{}) error {
+		b, err := json.Marshal(sessionEnvelope{Type: typ, Data: data})
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
+		return w.WriteByte('\n')
+	}
+	if err := writeEnv("meta", sessionMetaData{ID: s.ID, Title: s.Title, CreatedAt: s.CreatedAt}); err != nil {
+		cleanup()
+		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+	}
+	for _, m := range s.Messages {
+		if err := writeEnv("message", m); err != nil {
+			cleanup()
+			return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		cleanup()
+		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("写入会话到 U 盘失败: %w", err)
+	}
+	return nil
+}
+
+// truncateSession 删除从 keep 下标开始的消息并原子重写会话文件（用于编辑并重新发送）。
+func (a *App) truncateSession(s *Session, keep int, newTitle string) error {
+	if keep < 0 {
+		keep = 0
+	}
+	if keep > len(s.Messages) {
+		keep = len(s.Messages)
+	}
+	kept := make([]ChatMessage, keep)
+	copy(kept, s.Messages[:keep])
+	s.Messages = kept
+	if newTitle != "" {
+		s.Title = newTitle
+	}
+	return a.writeSessionFile(s)
+}
+
+func (a *App) renameSession(id, title string) (*Session, error) {
+	s, err := a.loadSession(id)
+	if err != nil {
+		return nil, err
+	}
+	s.Title = title
+	if err := a.writeSessionFile(s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (a *App) deleteSession(id string) error {
+	if !sessionIDRe.MatchString(id) {
+		return errors.New("非法的会话 ID")
+	}
+	return os.Remove(filepath.Join(a.sessionsDir(), id+".jsonl"))
+}
+
 func (a *App) listSessions() ([]SessionSummary, error) {
 	entries, err := ioutil.ReadDir(a.sessionsDir())
 	if err != nil {

@@ -1,10 +1,10 @@
 # U 盘 AI 诊断助手（usb-ai-agent）
 
-一款可以放进 U 盘的 Linux 现场排查工具：插到有问题但能联网（或可访问内网模型/本机 Ollama）的 Linux 机器上，运行一个脚本弹出一个**独立桌面应用窗口**（不需要浏览器，窗口内嵌完整对话界面），接入任意兼容的大模型 API，让 AI 读取系统信息、分析日志、检查服务与网络并执行诊断命令；会话、诊断报告和审计日志自动保存回 U 盘。
+一款可以放进 U 盘的 Linux 现场排查工具：插到有问题但能联网（或可访问内网模型/本机 Ollama）的 Linux 机器上，运行一个脚本弹出一个**独立桌面应用窗口**（优先用系统 GTK3 + WebKit2 内嵌完整对话界面；系统没有 WebKit2 时自动改用系统 Chromium / Firefox 的独立应用窗口模式，同样是一个独立窗口而不是浏览器标签页），接入任意兼容的大模型 API，让 AI 读取系统信息、分析日志、检查服务与网络并执行诊断命令；会话、诊断报告和审计日志自动保存回 U 盘。
 
 - **U 盘只需放一个文件**：`dist/usb-ai-agent.sh`（约 13MB）是自解压单文件启动器，内置 **Linux amd64 + arm64 + loong64（龙芯）+ mips64el（龙芯 MIPS64el）+ sw64（申威）** 五套程序和桌面窗口脚本，**同一份脚本可在这些架构上直接运行**。
-- **默认独立桌面窗口**：GTK 3 + WebKit2 嵌入现有网页界面，默认 800×600、可自由缩放；支持深色 / 浅色主题一键切换；字体与字号跟随系统 GTK 设置。
-- **三种使用方式**：桌面应用窗口（默认，`-app`）、终端 CLI（`-cli`）、浏览器网页（`-web`）；桌面窗口不可用时自动回退到浏览器模式。
+- **默认独立桌面窗口（无 WebKit2 也能开窗）**：优先用 GTK 3 + WebKit2 嵌入现有网页界面；如果目标机没有 WebKit2 或 Python3，自动改用系统浏览器的独立应用窗口模式 —— Chromium 系浏览器使用 `--app`（无标签栏、无地址栏的独立窗口），只装了 Firefox 时使用专用 profile 隐藏工具栏打开独立窗口，**无需额外安装 WebKit2**。默认 800×600、可自由缩放；支持深色 / 浅色主题一键切换；字体与字号跟随系统设置。
+- **三种使用方式**：桌面应用窗口（默认，`-app`）、终端 CLI（`-cli`）、浏览器网页（`-web`）；桌面窗口优先 WebKit2，缺失时自动使用系统浏览器独立窗口，只有无图形桌面或完全没有可用浏览器时才回退普通浏览器/CLI。
 - **多种模型与协议**：内置 DeepSeek、智谱 GLM、Kimi、通义千问、OpenAI GPT、xAI Grok、Anthropic Claude、Ollama 预设，支持 OpenAI 兼容（`/chat/completions`）与 Anthropic Messages（`/v1/messages`）两种格式，均可自定义 Base URL / 模型 / 中转网关。
 - **四种权限模式**：只读诊断 / 询问模式 / 自主模式 / 完全访问；危险操作交互确认，灾难性命令任何模式下强制拦截，所有工具调用写入审计日志。
 - **上下文落在 U 盘**：配置、会话 JSONL、Markdown 诊断报告、审计日志都写在程序目录（单文件版为脚本旁的 `.usb-ai-agent/`），支持断电/拔盘后恢复最近记录。
@@ -35,14 +35,14 @@
 
 | 模块 | 能力 |
 |---|---|
-| 运行形态 | 独立桌面应用窗口（GTK 3 + WebKit2）、终端 CLI、浏览器网页界面；三种模式共用配置与数据 |
+| 运行形态 | 独立桌面应用窗口（优先 GTK 3 + WebKit2；无 WebKit2 时自动用系统 Chromium/Firefox 独立应用窗口）、终端 CLI、浏览器网页界面；三种模式共用配置与数据 |
 | 模型接入 | 9 个服务商预设 + 自定义接口；OpenAI 兼容 / Anthropic 两种 API 格式；流式输出；工具调用；测试连接；拉取模型列表 |
 | 网络能力 | 支持 HTTP/HTTPS/SOCKS5 代理、环境变量代理、自签名 TLS 网关跳过校验；支持本地 Ollama 离线兜底 |
 | 权限控制 | 只读诊断 / 询问模式 / 自主模式 / 完全访问；只读命令白名单；危险命令确认弹窗；灾难性命令强制拦截 |
 | 诊断工具 | 系统信息、服务状态、进程、网络、日志、文件读取/写入/列举/搜索、Shell 命令、Markdown 报告 |
-| 会话与上下文 | 每会话一个 JSONL、追加写入 + fsync、历史会话列表与恢复、上下文预算裁剪、中断工具调用占位修复 |
+| 会话与上下文 | 每会话一个 JSONL、追加写入 + fsync、历史会话列表与恢复、按模型上下文窗口估算 tokens 裁剪、中断工具调用占位修复 |
 | 报告与审计 | 通过 `write_report` 生成 Markdown 报告到 `data/reports/`；工具执行写入 `data/audit.log` |
-| 界面 | 深色/浅色主题、跟随系统字体与字号、响应式布局、工具调用卡片、思考过程折叠、代码块复制、确认弹窗 |
+| 界面 | 深色/浅色主题、跟随系统字体与字号、响应式布局、工具调用卡片、思考过程可折叠/展开/隐藏（逐条点击开关）、模型上下文/输出默认参数、代码块复制、确认弹窗 |
 | 便携发布 | 单文件自解压启动器（内置 amd64/arm64/loong64/mips64el/sw64 五架构静态二进制、桌面脚本与 WebKit2 typelib）；目录版；tar.gz 压缩包 |
 | 自测能力 | Go 单元测试 + 端到端测试；`dev/mockllm.py` 本地 Mock 模型服务 |
 
@@ -58,9 +58,9 @@
 |---|---|---|
 | Linux x86_64（amd64） | ✅ | 自动选择 `usb-ai-agent-linux-amd64`；来自平台预编译（Go 1.13.8） |
 | Linux aarch64（arm64） | ✅ | 自动选择 `usb-ai-agent-linux-arm64`；来自平台预编译（Go 1.13.8）；已在麒麟 V11 + 飞腾 arm64 桌面实测 |
-| Linux loongarch64（loong64，龙芯） | ✅ | 自动选择 `usb-ai-agent-linux-loong64`；来自平台预编译（Go 1.15.6）；桌面窗口依赖目标系统 GTK3/WebKit2GTK |
-| Linux mips64el（龙芯 MIPS64el） | ✅ | `uname -m` 为 `mips64` / `mips64el` / `mips64le` 均可识别，自动选择 `usb-ai-agent-linux-mips64el`；来自平台预编译（Go 1.13.8）；桌面窗口依赖目标系统 GTK3/WebKit2GTK |
-| Linux sw_64（申威） | ✅ | `uname -m` 为 `sw_64` / `sw64` / `sunway` 均可识别，自动选择 `usb-ai-agent-linux-sw64`；来自平台预编译（Go 1.18.7 sw1.0.0-SP.1）；桌面窗口依赖目标系统 GTK3/WebKit2GTK |
+| Linux loongarch64（loong64，龙芯） | ✅ | 自动选择 `usb-ai-agent-linux-loong64`；来自平台预编译（Go 1.15.6）；桌面窗口优先 GTK3/WebKit2GTK，缺失时用系统 Chromium/Firefox 独立应用窗口 |
+| Linux mips64el（龙芯 MIPS64el） | ✅ | `uname -m` 为 `mips64` / `mips64el` / `mips64le` 均可识别，自动选择 `usb-ai-agent-linux-mips64el`；来自平台预编译（Go 1.13.8）；桌面窗口优先 GTK3/WebKit2GTK，缺失时用系统 Chromium/Firefox 独立应用窗口 |
+| Linux sw_64（申威） | ✅ | `uname -m` 为 `sw_64` / `sw64` / `sunway` 均可识别，自动选择 `usb-ai-agent-linux-sw64`；来自平台预编译（Go 1.18.7 sw1.0.0-SP.1）；桌面窗口优先 GTK3/WebKit2GTK，缺失时用系统 Chromium/Firefox 独立应用窗口 |
 | 其他 Linux 架构（armv7、riscv64 等） | ❌ | 当前发行包未内置对应二进制；报“不支持的 CPU 架构”。可用对应架构的 Go 工具链自行交叉编译（核心代码仅用 Go 标准库） |
 | Windows / macOS | ❌ | 启动器是 bash 脚本、二进制为 Linux ELF，且工具链针对 Linux 系统诊断设计 |
 
@@ -79,15 +79,15 @@
 
 ### 平台预编译二进制与五架构说明
 
-Go 官方工具链（截至 Go 1.24）不包含申威 `sw_64` 后端，且不同目标平台的 Go 版本差异较大。项目已将打包平台按各系统最低 Go 版本构建的 5 个静态二进制提取并放入 `prebuilt/`，**默认打包直接使用它们**，本机不需要安装 Go：
+Go 官方工具链不包含申威 `sw_64` 后端。`prebuilt/` 中 amd64 / arm64 / loong64 / mips64el / sw64 五个架构均已从平台导出的 0.1.5-7 `.deb` 中提取最新二进制替换（含多模型管理、会话/消息编辑、工具轮数不限制等改动）：
 
-| 文件 | 目标架构 | 平台 Go 版本 | 来源 |
+| 文件 | 目标架构 | Go 版本 | 来源 |
 |---|---|---|---|
-| `prebuilt/usb-ai-agent-linux-amd64` | x86_64 | go1.13.8 | 平台 `.deb`（0.1.5-2） |
-| `prebuilt/usb-ai-agent-linux-arm64` | aarch64 | go1.13.8 | 平台 `.deb`（0.1.5-2） |
-| `prebuilt/usb-ai-agent-linux-loong64` | loongarch64 | go1.15.6 | 平台 `.deb`（0.1.5-2） |
-| `prebuilt/usb-ai-agent-linux-mips64el` | mips64el | go1.13.8 | 平台 `.deb`（0.1.5-2） |
-| `prebuilt/usb-ai-agent-linux-sw64` | sw_64 | go1.18.7 sw1.0.0-SP.1 | 平台 `.deb`（0.1.5-2） |
+| `prebuilt/usb-ai-agent-linux-amd64` | x86_64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-7） |
+| `prebuilt/usb-ai-agent-linux-arm64` | aarch64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-7） |
+| `prebuilt/usb-ai-agent-linux-loong64` | loongarch64 | go1.15.6 | 平台 `.deb` 提取（0.1.5-7） |
+| `prebuilt/usb-ai-agent-linux-mips64el` | mips64el | go1.13.8 | 平台 `.deb` 提取（0.1.5-7） |
+| `prebuilt/usb-ai-agent-linux-sw64` | sw_64 | go1.18.7 sw1.0.0-SP.1 | 平台 `.deb` 提取（0.1.5-7） |
 
 - 5 个二进制均为 `CGO_ENABLED=0` 静态 ELF 可执行文件，版本号 0.1.5，不依赖目标系统动态库；校验值见 `prebuilt/SHA256SUMS`（在项目根目录执行 `sha256sum -c prebuilt/SHA256SUMS`）。
 - 默认 `./build.sh` 直接打包 `prebuilt/` 中的产物（优先于源码编译）；需要从源码重新编译时执行 `REBUILD_FROM_SOURCE=1 ./build.sh`，会编译 amd64 / arm64 / loong64 / mips64el 四个架构，sw64 仍使用预编译产物（也可用 `SW64_BIN=/path/to/usb-ai-agent-linux-sw64` 覆盖）。
@@ -101,9 +101,10 @@ Go 官方工具链（截至 Go 1.24）不包含申威 `sw_64` 后端，且不同
 |---|---|---|
 | 单文件自解压 `usb-ai-agent.sh` | Linux + bash + 常见基础命令：`readlink`、`dirname`、`uname`、`awk`、`tail`、`tar`、`gzip`、`mkdir`、`chmod`、`cat`；脚本所在目录可写且允许执行（非 `noexec`），可用空间约 40MB | 解压失败并给出提示；极少数组件缺失的 initramfs/嵌入式系统可改用目录版或自行解压 |
 | 核心二进制（CLI / 本地服务） | 仅 Linux 内核（amd64/arm64/loong64/mips64el/sw64）；无外部动态库、无 Go 运行时、无网络资源（前端 HTML/CSS/JS 已内嵌） | — |
-| 桌面应用窗口（默认） | Python 3.6+ + PyGObject（`python3-gi`）+ GTK 3（含 `Gtk 3.0` typelib，常见包名 `gir1.2-gtk-3.0`）+ WebKit2GTK 运行库：优先 **4.1**（`libwebkit2gtk-4.1-0` / `libwebkit2gtk-4.1.so.0`），兼容 **4.0**（含 2.28.x 版本，如 `libwebkit2gtk-4.0-37` / `libwebkit2gtk-4.0.so.37`，需要 `gir1.2-webkit2-4.0` typelib）+ 图形桌面（X11 或 Wayland，推荐有 XWayland） | `desktop_app.py` 退出码 3，`launch.sh` 自动回退到浏览器网页模式；也可直接用 `-cli` 或 `-web -no-open` |
+| 桌面应用窗口（首选 WebKit2） | Python 3.6+ + PyGObject（`python3-gi`）+ GTK 3（含 `Gtk 3.0` typelib，常见包名 `gir1.2-gtk-3.0`）+ WebKit2GTK 运行库：优先 **4.1**（`libwebkit2gtk-4.1-0` / `libwebkit2gtk-4.1.so.0`），兼容 **4.0**（含 2.28.x 版本，如 `libwebkit2gtk-4.0-37` / `libwebkit2gtk-4.0.so.37`）+ 图形桌面（X11 或 Wayland，推荐有 XWayland） | `desktop_app.py` 退出码 3，`launch.sh` 自动转用下一行的系统浏览器独立应用窗口（无需 WebKit2）；也可直接用 `-cli` 或 `-web -no-open` |
+| 系统浏览器独立应用窗口（无 WebKit2 回退） | 图形桌面（`DISPLAY` 或 `WAYLAND_DISPLAY`）+ 以下任一：Chromium 系浏览器（Chrome / Chromium / Edge / Brave / Vivaldi / 360 / 奇安信 / 统信 / QQ / 搜狗等 Chromium 内核浏览器，或系统默认浏览器），或 Firefox / Firefox ESR；**不依赖 Python3、GTK、WebKit2** | 找不到可用浏览器时，`launch.sh` 自动回退到普通浏览器网页模式；无图形桌面时回退网页服务 / CLI |
 | 浏览器网页模式 | 一个可用的现代浏览器；`xdg-open`（用于自动打开，非必需，可加 `-no-open` 手动访问 127.0.0.1 地址） | 服务仍会启动并在终端打印地址，可手动打开或 SSH 端口转发 |
-| 桌面窗口的 WebKit2 GI 绑定 | 项目已随包携带 `app/typelibs/`（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0` typelib，约 400KB） | 4.1 系统无需单独安装 `gir1.2-webkit2-4.1`；但 **`libwebkit2gtk-*.so` 运行库和 GTK3 必须由系统提供**（typelib 只是 GI 元数据，不含 `.so` 共享库）。4.0（含 2.28.1 旧系统）需系统已安装 `gir1.2-webkit2-4.0`（Debian 包推荐依赖会自动安装）或把对应 typelib 放入 `app/typelibs/` |
+| 桌面窗口的 WebKit2 GI 绑定 | 项目已随包携带 `app/typelibs/`，同时包含 **4.1**（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）和 **4.0**（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`）两套 typelib，约 830KB | 4.1/4.0 系统均无需单独安装 `gir1.2-webkit2-4.1` / `gir1.2-webkit2-4.0`；`desktop_app.py` 会按本机实际 WebKit2 运行库版本检查对应 typelib，缺失时自动启用随包目录。但 **`libwebkit2gtk-*.so` 运行库和 GTK3 必须由系统提供**（typelib 只是 GI 元数据，不含 `.so` 共享库） |
 | 模型 API 访问 | 能访问所填 API Base URL 的网络（或本机/内网模型服务/Ollama）；需要代理时可在设置或环境变量中配置 | 连接测试/对话会返回网络错误提示 |
 
 #### 桌面窗口依赖安装参考（Debian / Ubuntu / 麒麟等 apt 系）
@@ -115,13 +116,21 @@ sudo apt install python3 python3-gi gir1.2-gtk-3.0 libwebkit2gtk-4.1-0
 # sudo apt install gir1.2-webkit2-4.1
 ```
 
-> 说明：麒麟/UOS/Ubuntu 等带桌面的系统通常已经具备 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1。若目标机没有 Python3 或桌面环境（如 SSH 服务器、最小化容器），可直接用 `./usb-ai-agent.sh -cli`，或在服务器上 `./usb-ai-agent.sh -web -no-open` 后通过 SSH 端口转发访问。
+> 说明：麒麟/UOS/Ubuntu 等带桌面的系统通常已经具备 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1；即使目标机没有 WebKit2 或 Python3，也会自动改用系统 Chromium/Firefox 的独立应用窗口打开。若目标机没有图形桌面（如 SSH 服务器、最小化容器），可直接用 `./usb-ai-agent.sh -cli`，或在服务器上 `./usb-ai-agent.sh -web -no-open` 后通过 SSH 端口转发访问。
+>
+> 无 WebKit2 时的窗口回退顺序：
+> 1. **Chromium 系浏览器 `--app=URL`**：独立无标签栏/地址栏窗口，使用独立 profile，不干扰默认浏览器；
+> 2. **Firefox 专用窗口**：专用 profile + `userChrome.css` 隐藏标签栏/菜单栏/地址栏，保留系统标题栏（有 `DISPLAY` 时优先 X11/XWayland）；
+> 3. 两者都没有时：默认浏览器（`xdg-open`）→ 终端 CLI。
+>
+> 可用环境变量强制指定：`USB_AI_AGENT_WINDOW_BACKEND=auto|webkit|chromium|firefox|browser`；`USB_AI_AGENT_BROWSER=/path/to/browser` 指定浏览器；`USB_AI_AGENT_BROWSER_PROFILE=<目录>` 指定浏览器 profile 根目录。
 
 #### 没有依赖冲突的设计
 
 - Go 二进制静态编译（`CGO_ENABLED=0 -tags netgo`），不依赖目标机的 glibc 版本，也不要求系统安装 Go；
 - 前端全部内嵌在二进制中，不使用 CDN、在线字体或外部 JS/CSS；
-- 桌面窗口仅使用系统已有 GTK3/WebKit2 运行库，并把所需的 GI typelib 随包携带，降低系统缺少 `gir1.2-webkit2-4.1` 时的失败概率；
+- 桌面窗口优先使用系统已有 GTK3/WebKit2 运行库，并把 4.1/4.0 两套 GI typelib 随包携带，降低系统缺少 `gir1.2-webkit2-4.1` 或 `gir1.2-webkit2-4.0` 时的失败概率；
+- 没有 WebKit2 时，浏览器回退使用独立的浏览器 profile 目录，不读写用户的默认浏览器配置，也不要求系统安装 Python3/GTK；关闭窗口后自动停止本地服务；
 - 单文件版和目录版共用同一套 `launch.sh`、配置文件与数据格式，切换运行方式或架构不需要转换数据。
 
 ---
@@ -135,7 +144,7 @@ sudo apt install python3 python3-gi gir1.2-gtk-3.0 libwebkit2gtk-4.1-0
 ```bash
 cd /media/kylin/USB        # 替换为你的 U 盘挂载目录
 chmod +x usb-ai-agent.sh   # 如果复制后丢失执行权限
-./usb-ai-agent.sh          # 默认：打开桌面应用窗口
+./usb-ai-agent.sh          # 默认：打开桌面应用窗口（无 WebKit2 自动切换浏览器独立窗口）
 ./usb-ai-agent.sh -cli     # 终端交互模式
 ./usb-ai-agent.sh -cli "检查网络"   # 终端单次执行一句话后退出
 ./usb-ai-agent.sh -web     # 浏览器网页模式
@@ -180,7 +189,7 @@ U盘目录/
 ```bash
 cd /path/to/usb-ai-agent
 chmod +x launch.sh desktop_app.py bin/*   # 若权限丢失
-./launch.sh                               # 默认打开桌面应用窗口
+./launch.sh                               # 默认打开桌面应用窗口（无 WebKit2 自动切换浏览器独立窗口）
 ./launch.sh -cli                          # 终端交互模式
 ./launch.sh -cli "检查网络"                # 终端单次执行
 ./launch.sh -web                          # 浏览器网页模式
@@ -213,13 +222,32 @@ python3 dev/mockllm.py --port 18080
 
 | 参数 | 说明 |
 |---|---|
-| 无参数 / `-app` / `--desktop` / `-gui` | 打开独立桌面应用窗口（默认方式） |
+| 无参数 / `-app` / `--desktop` / `-gui` | 打开独立桌面应用窗口（默认方式；优先 WebKit2，无 WebKit2 自动用系统浏览器独立窗口） |
 | `-cli` / `--cli` | 终端交互模式；后面可跟一句话做单次执行 |
 | `-web` / `--web` / `-browser` / `--browser` | 浏览器网页模式；可追加二进制参数 `-port`、`-no-open` |
 | `-version` / `--version` | 打印版本号并退出 |
 | `-h` / `--help` | 显示帮助 |
 
 桌面窗口模式不接受额外参数；终端/网页模式的参数会透传给二进制。
+
+### 桌面窗口后端选择
+
+`./launch.sh`（默认 `-app`）按以下顺序选择窗口后端：
+
+1. **WebKit2 原生窗口**：Python3 + PyGObject + GTK3 + WebKit2GTK 4.1/4.0 可用时，由 `desktop_app.py` 内嵌网页界面（不依赖浏览器）。
+2. **Chromium 系浏览器独立应用窗口**：WebKit2 不可用时，找到 Chrome / Chromium / Edge / Brave / Vivaldi / 国产 Chromium 内核浏览器（360、奇安信、统信、QQ、搜狗等），使用 `--app=http://127.0.0.1:<随机端口>` 打开无标签栏、无地址栏的独立窗口（独立 profile、800×600，关闭窗口即停止本地服务）。
+3. **Firefox 独立应用窗口**：只有 Firefox / Firefox ESR 时，为其创建专用 profile 并通过 `userChrome.css` 隐藏标签栏/菜单栏/地址栏，保留系统窗口标题栏，以独立窗口打开（存在 `DISPLAY` 时优先 X11/XWayland，规避部分国产桌面 Wayland 下 Firefox 新实例崩溃）。
+4. **普通浏览器/网页或 CLI**：以上都不可用时，回退 `-web`（用 `xdg-open` 打开默认浏览器）；无图形桌面时用 `-cli` 或 `-web -no-open`。
+
+可选环境变量：
+
+| 变量 | 说明 |
+|---|---|
+| `USB_AI_AGENT_WINDOW_BACKEND` | `auto`（默认）/ `webkit` / `chromium` / `firefox` / `browser`，强制指定窗口后端 |
+| `USB_AI_AGENT_BROWSER` | 指定用于应用窗口回退的浏览器可执行文件路径 |
+| `USB_AI_AGENT_BROWSER_PROFILE` | 指定浏览器回退使用的 profile 根目录（默认在 `~/.cache/usb-ai-agent/` 或运行时目录） |
+
+> 为什么不把 WebKit2 一起打包？WebKit2GTK 的 `.so` 与具体发行版、glibc、GTK 及其他系统库紧耦合，且五种架构（尤其 mips64el / sw64）难以统一提供；而系统桌面通常自带 Chromium 系或 Firefox 浏览器，借助其 `--app` / 专用 profile 模式即可获得独立窗口，不增加包体积，也无需目标机安装 WebKit2。
 
 ### 二进制参数（`usb-ai-agent-linux-<arch>`）
 
@@ -265,7 +293,7 @@ python3 dev/mockllm.py --port 18080
 
 ## 首次配置与模型接入
 
-> 桌面窗口兼容性：`desktop_app.py` 会按本机运行库自动选择 WebKit2GTK 4.1 或 4.0，并兼容 WebKit2GTK 2.28.x（WebKit2 4.0）的旧 API（没有 `evaluate_javascript` 时回退 `run_javascript`，缺少硬件加速策略等属性时自动跳过）；前端也做了旧内核回退（无 Fetch 流 / `AbortController` 时使用 XHR 流式读取，无 flex gap 时用 margin 间距回退）。旧系统缺少 Python3/GTK3/WebKit 或没有图形桌面时，仍会自动回退浏览器模式或直接使用 CLI。
+> 桌面窗口兼容性：`desktop_app.py` 会按本机运行库自动选择 WebKit2GTK 4.1 或 4.0，并兼容 WebKit2GTK 2.28.x（WebKit2 4.0）的旧 API（没有 `evaluate_javascript` 时回退 `run_javascript`，缺少硬件加速策略等属性时自动跳过）；前端也做了旧内核回退（无 Fetch 流 / `AbortController` 时使用 XHR 流式读取，无 flex gap 时用 margin 间距回退）。旧系统缺少 Python3/GTK3/WebKit 或没有图形桌面时，仍会自动改用系统浏览器独立应用窗口（Chromium `--app` / Firefox 专用窗口），都没有时才回退普通浏览器模式或直接使用 CLI。
 
 ### 首次配置流程
 
@@ -368,7 +396,7 @@ python3 dev/mockllm.py --port 18080
 
 - 单文件版数据在 `.usb-ai-agent/` 中；目录版/源码版数据在 `launch.sh` 所在目录；把整个数据目录复制走即可带走全部上下文。
 - 每条消息、每次工具调用结果都会**追加写入并 fsync**；U 盘突然拔出最多丢最后一条，半行 JSON 会在下次读取时忽略；会话中断未完成的工具调用下次自动补齐占位结果，避免接口报错。
-- 会话列表可点击恢复历史会话；模型只接收最近若干轮（受 `contextCharBudget` 限制，默认 10 万字符），完整历史始终保留在 U 盘。
+- 会话列表可点击恢复历史会话；模型只接收最近若干轮（按当前模型 `contextWindow` 估算 tokens 裁剪，自动预留 `maxTokens`、系统提示与工具定义），完整历史始终保留在 U 盘。
 - 报告文件自带生成时间、主机名、会话 ID、系统版本头部。
 
 **隐私提醒**：对话内容、系统信息和命令输出会发送给你配置的大模型服务商；会话与审计日志以明文存放在 U 盘中。排查完成后可自行删除 `data/` 下的会话与报告。API Key 以明文保存在权限 600 的 `config.json` 中，**U 盘遗失等同于 Key 遗失**，建议使用单独的、设置额度上限的 Key。
@@ -390,24 +418,41 @@ python3 dev/mockllm.py --port 18080
 | `skipTlsVerify` | `false` | 是否跳过 TLS 证书校验（仅可信内网网关） |
 | `permissionMode` | `ask` | 权限模式：`readonly` / `ask` / `auto` / `full` |
 | `theme` | `dark` | 界面主题：`dark` / `light` |
-| `maxToolRounds` | `25` | 单次任务最大工具调用轮数（1–100） |
+| `maxToolRounds` | `0` | 单次任务最大工具调用轮数（0–10000，0 表示不限制；默认 0，模型可持续调用工具直到完成任务或手动停止） |
 | `requestTimeoutSec` | `180` | 单次模型请求超时秒数（10–1800） |
 | `shellTimeoutSec` | `60` | `run_shell` 默认超时秒数（1–300） |
 | `maxOutputChars` | `16000` | 单个工具输出上限字符数（1000–100000） |
-| `contextCharBudget` | `100000` | 发送给模型的历史上下文预算字符数（4000–2000000） |
-| `maxTokens` | `8192` | 最大输出 tokens（主要用于 Anthropic 请求，256–65536） |
+| `contextWindow` | 按模型默认（如 `128000`） | 模型上下文窗口（tokens，4000–2000000）；发送请求前按估算 tokens 裁剪历史消息，自动扣除 `maxTokens`、系统提示与工具定义预留 |
+| `maxTokens` | 按模型默认（如 `8192`） | 最大输出 tokens（256–65536）；Anthropic 与 OpenAI 兼容请求都会使用（OpenAI GPT-5 / o 系列自动改用 `max_completion_tokens`） |
+| `reasoningMode` | `collapsed` | 思考过程显示：`collapsed`（折叠，点击展开 / 收起）、`expanded`（默认展开）、`hidden`（隐藏） |
+| `models` | 由旧字段自动生成 | 可配置多个模型档案（`id` / `name` / `provider` / `apiFormat` / `baseUrl` / `model` / `apiKey` / `contextWindow` / `maxTokens`），设置弹窗中可并列管理，右上角模型菜单可快速切换 |
+| `activeModelId` | 第一个档案 | 当前激活模型档案的 ID；顶层的 `provider` / `baseUrl` / `model` / `apiKey` / `contextWindow` / `maxTokens` 始终与激活档案保持同步，兼容旧版配置、CLI 与现有接口 |
+
+### 模型默认上下文与输出
+
+`GET /api/providers`（以及 CLI 预设）为常见模型内置了上下文窗口与最大输出 tokens 默认值，覆盖 DeepSeek、智谱 GLM、Kimi、通义千问、OpenAI、xAI Grok、Anthropic Claude、Ollama 等：
+
+- 在设置弹窗切换服务商 / 模型时，会自动填入“模型默认参数（上下文与输出）”中的“上下文窗口（tokens）”和“最大输出（tokens）”；可手动修改，点击“恢复模型默认”可重新填入；
+- 当前模型设置保存在 `config.json` 的 `contextWindow` 与 `maxTokens`；旧配置里的 `contextCharBudget`（字符）仍可读取，并在首次升级时迁移为初始 `contextWindow`；
+- 对话时后端按 `contextWindow` 估算 tokens 裁剪历史，自动预留 `maxTokens`、系统提示和工具定义占用；请求 Anthropic 发送 `max_tokens`，请求 OpenAI 兼容接口发送 `max_tokens`（OpenAI GPT-5 / o 系列使用 `max_completion_tokens`）。
 
 ---
 
 ## 界面与交互
 
-- **桌面应用窗口**：GTK 3 + WebKit2 内嵌前端；**默认 800×600**，可自由缩放，最小 640×480；宽度 ≥ 760px 显示固定侧边栏，小于 760px 折叠为抽屉菜单。
+- **桌面应用窗口**：优先 GTK 3 + WebKit2 内嵌前端（无 WebKit2 时为系统 Chromium/Firefox 独立应用窗口）；**默认 800×600**，可自由缩放，最小 640×480；宽度 ≥ 760px 显示固定侧边栏，小于 760px 折叠为抽屉菜单。
 - **字体与字号**：CSS 全部使用 `rem` 相对单位；`desktop_app.py` 读取系统 GTK 字体族与字号（`gtk-font-name` / `gtk-xft-dpi`，以默认 10pt/96dpi 对应 16px 根字号为基准换算），在页面渲染前注入并在系统字体设置变化时实时刷新；浏览器模式跟随浏览器默认字号与页面缩放。
 - **主题**：右上角太阳/月亮按钮一键切换深色/浅色；设置弹窗中也可选择并实时预览；主题保存到 `config.json` 的 `theme` 字段，下次启动自动沿用（窗口原生底色同步，避免启动闪黑/闪白）。
 - **窗口快捷键**：`F5`/`Ctrl+R` 刷新，`F11` 全屏，`F12`/`Ctrl+Shift+I` 开发者工具；外部链接自动用默认浏览器打开，不会让应用窗口跳转离开。
-- **界面功能**：左侧历史会话列表与新建对话；右上模型徽标/权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；流式回复与思考过程折叠；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（服务商预设、API 格式、模型拉取、测试连接、代理、超时、上下文预算、主题等）；保存/读取路径提示。
-- **渲染兼容**：默认软件渲染，规避国产 ARM + UKUI/Wayland 下 GTK3/WebKitGTK 的 GL/DMABUF 合成闪烁与白块；存在 `DISPLAY` 时优先 X11（XWayland）后端。如需尝试硬件加速或 Wayland 原生后端，可设环境变量 `USB_AI_AGENT_ENABLE_GPU=1` 或 `USB_AI_AGENT_WAYLAND_NATIVE=1`。
-- **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。
+- **思考过程显示**：每条回复的思考过程默认折叠，点击“思考过程”右侧的“展开 / 收起”可单独打开或关闭；设置弹窗“思考过程显示”可选择折叠显示（默认）、默认展开或隐藏思考过程，保存到 `config.json` 的 `reasoningMode`。
+- **模型默认参数**：设置弹窗新增“模型默认参数（上下文与输出）”区域，切换服务商 / 模型自动填入模型默认的上下文窗口（tokens）与最大输出（tokens），支持手动修改和“恢复模型默认”。
+- **多模型管理**：设置弹窗顶部以卡片并列展示已配置的多个模型，可添加、编辑、删除并设置当前模型；右上角模型徽标展开模型菜单可查看全部模型并一键切换当前使用模型。每个模型可配置独立的服务商、API 格式、Base URL、API Key、模型名称与上下文/输出参数。
+- **会话与消息操作**：左侧历史会话支持右键重命名、删除；用户消息支持右击或点击“编辑”后修改并重新发送（会从该消息处截断后续回复重新生成），也可一键复制消息内容。
+- **数据目录快捷打开**：侧边栏底部数据目录区域支持右键“打开数据目录 / 报告目录 / U 盘根目录”，调用系统文件管理器打开对应目录（需要图形桌面）。
+- **工具调用轮数**：默认 0 表示不限制，模型可以持续调用工具直到完成任务或用户点击“停止”；高级设置中仍可填写正数上限（1–10000）。
+- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单/权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、代理、超时、主题、思考过程显示等）；保存/读取路径提示。
+- **渲染兼容与性能**：启动时自动选择渲染模式——Wayland 会话 + 可用的 `/dev/dri/renderD*` GPU 节点 + WebKitGTK ≥ 2.42 时使用 Wayland 原生后端 + 硬件加速（性能模式），避免高分屏缩放时软件渲染/XWayland 卡顿；旧版 WebKitGTK 4.0/2.38 或 X11 环境使用 X11 + 软件渲染兼容模式，并自动关闭径向渐变、阴影、过渡与动画（`reduce-effects`）以规避闪烁/白块并降低 CPU 占用。可用环境变量 `USB_AI_AGENT_RENDER_MODE=auto|performance|compatible`、`USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0` 强制覆盖，启动日志会输出实际渲染模式。
+- **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口（deb 包已自带系统级入口），避免 Wayland/UKUI/GNOME 任务栏因匹配不到 desktop 文件而回退成 Python 图标。
 
 ---
 
@@ -471,7 +516,7 @@ dist/
 └─ usb-ai-agent-<VERSION>-linux.tar.gz  # 目录版压缩包（约 13MB）
 ```
 
-单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch`），旧版 3 架构解压目录即使主版本号相同也会自动重新解压，补齐五架构二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
+单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window5`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（五个架构均来自平台 0.1.5-7 `.deb`）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
 
 ### 本地 Mock 模型
 
@@ -481,7 +526,7 @@ dist/
 
 ## Debian / 麒麟平台打包
 
-仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-3`（见 `dist/deb/`）：
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-7`（见 `debian/changelog`）：
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
@@ -501,37 +546,41 @@ dpkg-buildpackage -S -us -uc
 - **Build-Depends**：`debhelper (>= 11)`、`golang-go (>= 1.13~)`；SP1 的 `2:1.13~1` 满足要求；平台若使用不同 Go 包名/版本请相应调整 `debian/control`。
 - `debian/rules` 在原生架构下直接调用平台 `go build`（不强制 `GOARCH`，兼容申威等移植工具链）；交叉构建时按 Debian 架构传入 `GOARCH`（`loongarch64 → loong64`、`mips64el → mips64le`），`launch.sh` 安装名映射 `loongarch64 → loong64`、`sw_64 → sw64`、`mips64/mips64le → mips64el`。
 - `0.1.5-3` 修复了 `launch.sh`/`desktop_app.py`/单文件启动器对龙芯 MIPS64el 的 `uname -m`（通常为 `mips64`）识别；此前平台导出的 `0.1.5-2` 的 mips64el `.deb` 若在目标机提示不支持的 CPU 架构，请用新源码包重新构建，或直接使用五架构单文件脚本 `dist/usb-ai-agent.sh`。
+- `0.1.5-4` 起，系统缺少 WebKit2GTK 或 Python3 时，启动器会自动改用系统 Chromium/Firefox 的独立应用窗口模式（Chromium `--app` 无标签栏/地址栏窗口；Firefox 专用 profile 隐藏工具栏），关闭窗口后自动停止本地服务；单文件 payload 标记已更新，旧 `.usb-ai-agent/` 会自动重新解压更新脚本。
+- `0.1.5-5` 新增思考过程显示开关（折叠/展开/隐藏，可逐条点击打开关闭）；按模型默认提供上下文窗口与最大输出 tokens 配置（设置弹窗自动填入、可手动修改/恢复默认，CLI `/model` 同步更新），并按模型上下文窗口裁剪历史与向 OpenAI 兼容接口发送最大输出 tokens。
+- `0.1.5-6` 补齐随包 WebKit2GTK 4.0 typelib（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`），并让 `desktop_app.py` 按本机实际 WebKit2 运行库版本分别检查对应 typelib；修复麒麟 V10 SP1 等只有 `libwebkit2gtk-4.0` 运行库、未装 `gir1.2-webkit2-4.0` 时无法打开 GTK/WebKit2 原生窗口的问题。单文件 payload 标记再次递增，旧 `.usb-ai-agent/` 会自动重新解压补齐 typelib。
+- `0.1.5-7` 新增多模型管理（设置弹窗卡片并列展示 / 添加 / 编辑 / 删除 / 设为当前，右上角模型菜单快速切换）；历史会话支持右键重命名 / 删除；用户消息支持编辑后重新发送与复制；数据目录支持右键打开文件管理器；工具调用轮数默认改为 0（不限制）；高分屏 Wayland 设备自动启用 Wayland 原生 + 硬件加速渲染（旧版 WebKitGTK 仍自动回退 X11 + 软件兼容模式，软件模式下减少界面特效）；修复部分桌面任务栏显示 Python 图标的问题。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
   - `/usr/lib/usb-ai-agent/launch.sh`、`desktop_app.py`、`app/`：桌面窗口与 WebKit typelib；
   - `/usr/bin/usb-ai-agent`：启动包装脚本，配置与数据默认存放到 `$XDG_DATA_HOME/usb-ai-agent`（通常为 `~/.local/share/usb-ai-agent/`），可用 `USB_AGENT_HOME` 覆盖；
   - `/usr/share/applications/usb-ai-agent.desktop`、图标和 man 手册。
-- 运行时桌面依赖放在 `Recommends`，核心 CLI/网页服务没有额外动态库依赖；可选 `python3`、`python3-gi`、`gir1.2-gtk-3.0`、`libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37`。
-- `desktop_app.py` 已支持 WebKit2GTK 4.1 / 4.0 自动探测；若系统只有 4.0，需要目标系统安装 `gir1.2-webkit2-4.0` 或把对应 typelib 放入 `app/typelibs/`。
+- 运行时桌面依赖放在 `Recommends`，核心 CLI/网页服务没有额外动态库依赖；可选 `python3`、`python3-gi`、`gir1.2-gtk-3.0`、`libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37`。即使这些 WebKit2/Python 依赖未安装，只要有 Chromium 系或 Firefox 浏览器，也能以独立应用窗口运行。
+- `desktop_app.py` 已支持 WebKit2GTK 4.1 / 4.0 自动探测，并随包携带两套 GI typelib；系统只有 4.0 运行库时无需再安装 `gir1.2-webkit2-4.0`（`desktop_app.py` 会按运行库版本检查对应 typelib，缺失时启用随包 `app/typelibs/`）。
 
 ## 项目结构
 
 | 文件 / 目录 | 职责 |
 |---|---|
 | `main.go` | 启动参数解析、CLI/网页模式分流、随机端口监听、浏览器打开、信号退出 |
-| `desktop_app.py` | 桌面应用窗口：启动本地 Go 服务并嵌入 WebKit2，注入系统字体/软件渲染设置，处理外链/快捷键/退出清理 |
+| `desktop_app.py` | 桌面应用窗口（GTK WebKit2）：启动本地 Go 服务并嵌入 WebKit2，自动选择 Wayland+GPU 性能模式或 X11+软件渲染兼容模式，注入系统字体与减少特效脚本，处理外链/快捷键/退出清理；缺少 WebKit2 时返回退出码 3 交给 `launch.sh` 回退 |
 | `web/` | 内嵌前端（原生 HTML/CSS/JS，无外部依赖、无 CDN）：`index.html`、`style.css`、`app.js`、`theme-init.js` |
 | `web.go` / `web_assets.go` | `webAsset()` 从 `web_assets.go` 的生成映射中读取内嵌前端资源（适配 Go 1.13，无需 `embed`） |
-| `config.go` / `providers.go` | 配置结构、默认值、校验与归一化；服务商预设与模型建议 |
-| `llm.go` | OpenAI 兼容 / Anthropic 流式客户端、工具调用解析、连接测试、模型列表拉取 |
-| `agent.go` | Agent 循环、权限决策、确认流程、消息清洗、上下文裁剪、系统提示 |
+| `config.go` / `providers.go` | 配置结构、默认值、校验与归一化；服务商预设、模型建议与各模型默认上下文窗口/最大输出 tokens |
+| `llm.go` | OpenAI 兼容 / Anthropic 流式客户端、工具调用解析、max_tokens 处理、连接测试、模型列表拉取 |
+| `agent.go` | Agent 循环、权限决策、确认流程、消息清洗、按模型上下文窗口估算 tokens 裁剪、系统提示 |
 | `shellclass.go` | shell 词法分析、只读白名单、灾难性命令检测 |
 | `tools.go` | 11 个诊断工具的实现、参数校验与执行 |
 | `session.go` | 会话 JSONL 落盘与恢复、Markdown 报告、审计日志 |
 | `server.go` | 本地 HTTP API、SSE 事件流、并发布局与安全响应头 |
 | `cli.go` | 终端交互模式：配置向导、REPL 命令、流式渲染、y/N 确认、单次执行 |
-| `launch.sh` | 架构检测、二进制定位、桌面窗口启动与浏览器回退、日志过滤 |
+| `launch.sh` | 架构检测、二进制定位、窗口后端选择（WebKit2 → 系统 Chromium `--app` / Firefox 专用窗口 → 普通浏览器）、日志过滤 |
 | `app/icon.png` | 窗口图标 |
-| `app/typelibs/` | 随包携带的 WebKit2 GI typelib（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`） |
+| `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
-| `prebuilt/` | 平台按最低 Go 版本预编译的五架构静态二进制及 `SHA256SUMS` / 说明；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
-| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-3` |
+| `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（五个架构均来自平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-7` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |
@@ -556,7 +605,7 @@ dpkg-buildpackage -S -us -uc
 - 不会自动提权；`sudo` 需要交互输入密码，模型执行 `sudo` 可能失败，需要用户手动处理。
 - 未签名二进制可能在启用安全启动/安全加固的系统上被拦截；需要以当前用户权限运行。
 - 目前提供 Linux amd64 / arm64 / loong64 / mips64el / sw64 五架构静态二进制（平台最低 Go 版本预编译并集成在 `prebuilt/`）；未提供 Windows / macOS 版本。
-- 桌面窗口依赖系统 GTK3 + WebKit2GTK 4.1 运行库；纯 SSH 或缺少依赖的环境请使用 CLI 或浏览器模式。
+- 桌面窗口优先依赖系统 GTK3 + WebKit2GTK；缺失时自动使用系统 Chromium/Firefox 独立应用窗口（无需 WebKit2，但需要至少安装一种可用浏览器）；纯 SSH 或完全没有图形/浏览器的环境请使用 CLI 或浏览器模式。
 - 单文件自解压依赖基础 shell 工具（`awk`/`tail`/`tar`/`gzip` 等）和 U 盘可写、可执行挂载权限。
 - 会话与审计日志为明文；API Key 以明文保存于权限 600 的 `config.json`，不适合多人共享同一 U 盘或不受信任的物理环境。
 - 无内置自动更新/签名校验；升级请替换新版 `usb-ai-agent.sh` 并自行确认来源可靠。
@@ -566,10 +615,10 @@ dpkg-buildpackage -S -us -uc
 ## 常见问题 FAQ
 
 **Q：`usb-ai-agent.sh` 可以全架构共用吗？会不会有依赖问题？**
-A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64`、`linux/arm64`、`linux/loong64`（龙芯）、`linux/mips64el`（龙芯 MIPS64el）、`linux/sw64`（申威）五套 Go 静态二进制，同一份脚本可在这些架构的 Linux 上直接运行，按 `uname -m` 自动选择（`mips64`/`mips64el`/`mips64le` 均映射到 mips64el，`sw_64`/`sw64`/`sunway` 均映射到 sw64）；其他架构（armv7、riscv64 等）以及 Windows/macOS 暂不支持。依赖方面：CLI 与本地 HTTP 服务只依赖 Linux 内核，不需要 Go/Python/glibc 动态库；单文件解压需要基础命令 `awk/tail/tar/gzip/readlink` 等以及可写可执行的 U 盘目录；桌面窗口额外依赖系统的 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1/4.0 运行库（项目自带 WebKit2 typelib，但不含 `.so` 运行库），缺失时自动回退浏览器模式，或直接用 `-cli` / `-web -no-open`；浏览器模式需要一个现代浏览器。详细矩阵见[支持架构与依赖说明](#支持架构与依赖说明)。
+A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64`、`linux/arm64`、`linux/loong64`（龙芯）、`linux/mips64el`（龙芯 MIPS64el）、`linux/sw64`（申威）五套 Go 静态二进制，同一份脚本可在这些架构的 Linux 上直接运行，按 `uname -m` 自动选择（`mips64`/`mips64el`/`mips64le` 均映射到 mips64el，`sw_64`/`sw64`/`sunway` 均映射到 sw64）；其他架构（armv7、riscv64 等）以及 Windows/macOS 暂不支持。依赖方面：CLI 与本地 HTTP 服务只依赖 Linux 内核，不需要 Go/Python/glibc 动态库；单文件解压需要基础命令 `awk/tail/tar/gzip/readlink` 等以及可写可执行的 U 盘目录；桌面窗口优先使用系统的 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1/4.0（项目自带 WebKit2 typelib，但不含 `.so` 运行库）；系统没有 WebKit2 或 Python3 时，自动改用系统浏览器的独立应用窗口模式：Chromium 系浏览器使用 `--app` 独立窗口，只有 Firefox 时用专用 profile 隐藏工具栏打开独立窗口，**无需安装 WebKit2**；只有图形桌面和可用浏览器都没有时，才回退普通浏览器模式或 `-cli` / `-web -no-open`。详细矩阵见[支持架构与依赖说明](#支持架构与依赖说明)。
 
 **Q：五个架构的二进制从哪来？本机需要安装 Go 才能构建单文件脚本吗？**
-A：不需要。`prebuilt/` 已放入平台按最低 Go 版本（amd64/arm64/mips64el 为 go1.13.8、loong64 为 go1.15.6、sw64 为 go1.18.7 sw1.0.0-SP.1）构建并导出的 5 个静态二进制，并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
+A：不需要。`prebuilt/` 已放入 amd64/arm64/loong64/mips64el/sw64 从平台 0.1.5-7 `.deb` 提取的静态二进制（Go 版本分别为 amd64/arm64/mips64el go1.13.8、loong64 go1.15.6、sw64 go1.18.7 sw1.0.0-SP.1），并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
 
 **Q：需要把整个项目文件夹放到 U 盘吗？会不会太大？**
 A：不需要。U 盘只需要放 `dist/usb-ai-agent.sh` 一个文件（约 13MB），它内置 amd64/arm64/loong64/mips64el/sw64 五架构程序、桌面窗口脚本和 WebKit2 typelib；首次运行自动在同目录生成隐藏目录 `.usb-ai-agent/`（解压后约 34MB，含程序、配置与会话数据）。也可以改用目录版 `dist/usb-ai-agent/`（约 34MB）。源码、测试、`dev/`、`web/`、打包中间文件都不需要放。
@@ -584,19 +633,27 @@ A：`launch.sh` 会在脚本所在目录的 `bin/` 下找二进制（兼容源�
 A：执行 `chmod +x launch.sh desktop_app.py bin/*`。如果 U 盘挂载为 `noexec`（部分系统的默认安全策略），需要重新挂载加 `exec`，或把 `usb-ai-agent` 目录/单文件版复制到本地磁盘运行（数据仍可通过 `-home` 指回 U 盘）。
 
 **Q：`./launch.sh` 默认打开什么？怎么切换终端模式或浏览器模式？**
-A：默认打开独立桌面应用窗口（GTK WebKit2 内嵌对话界面，不是浏览器标签页）；`./launch.sh -cli` 进入纯终端模式，`./launch.sh -web` 使用浏览器打开。桌面窗口不可用时（无图形界面或缺少 GTK/WebKit2）会自动回退到浏览器模式。
+A：默认打开独立桌面应用窗口（优先 GTK WebKit2 内嵌对话界面，不是浏览器标签页）；系统没有 WebKit2 时自动使用系统 Chromium/Firefox 的独立应用窗口（同样不是浏览器标签页）。`./launch.sh -cli` 进入纯终端模式，`./launch.sh -web` 使用普通浏览器打开。只有无图形界面或没有任何可用浏览器时才回退普通浏览器模式。
+
+**Q：设备没装 WebKit2，还能直接打开独立窗口吗？**
+A：可以。`./launch.sh` 在检测到 WebKit2 不可用时会自动切换到系统浏览器的应用窗口模式：
+1. **Chromium 系浏览器**（Chrome / Chromium / Edge / Brave / Vivaldi / 360 / 奇安信 / 统信 / QQ / 搜狗等）：使用 `--app=http://127.0.0.1:<随机端口>` 打开没有标签栏/地址栏的独立窗口，使用独立 profile，不干扰默认浏览器；
+2. **Firefox / Firefox ESR**：自动创建专用 profile 并通过 `userChrome.css` 隐藏标签栏/菜单栏/地址栏，保留系统标题栏，以独立窗口打开（存在 `DISPLAY` 时优先 X11/XWayland）；
+3. 关闭窗口后本地服务自动停止；不需要安装 WebKit2 或 Python3。只有图形桌面和可用浏览器都没有时，才回退普通浏览器模式（`xdg-open`）或 `-cli` / `-web -no-open`。
 
 **Q：桌面窗口打不开 / 提示回退到浏览器？**
-A：桌面窗口需要系统有 Python3、PyGObject（`python3-gi`）、GTK3（`gir1.2-gtk-3.0`）和 WebKit2GTK 运行库以及图形桌面（`DISPLAY` 或 `WAYLAND_DISPLAY`）。优先使用 WebKit2GTK 4.1（`libwebkit2gtk-4.1-0`）；也兼容 4.0（含 WebKitGTK 2.28.x 旧系统，如麒麟 V10.1 的 `libwebkit2gtk-4.0-37` + `gir1.2-webkit2-4.0`）。项目自带 4.1 typelib，4.0 系统请安装 `gir1.2-webkit2-4.0`（以及 `gir1.2-javascriptcoregtk-4.0` 等依赖）或把它们放入 `app/typelibs/`。无桌面环境或依赖缺失时请直接用 `./launch.sh -cli` 或 `./launch.sh -web -no-open`。
+A：桌面窗口按顺序选择后端：
+- 首选 WebKit2：需要 Python3、PyGObject（`python3-gi`）、GTK3（`gir1.2-gtk-3.0`）和 WebKit2GTK 运行库及图形桌面。优先使用 WebKit2GTK 4.1（`libwebkit2gtk-4.1-0`）；也兼容 4.0（含 WebKitGTK 2.28.x 旧系统，如麒麟 V10 SP1/V10.1 的 `libwebkit2gtk-4.0-37`）。项目自带 4.1 与 4.0 两套 typelib，`desktop_app.py` 会按本机实际运行库版本检查并自动启用随包 typelib，无需系统安装 `gir1.2-webkit2-4.1` / `gir1.2-webkit2-4.0`（运行库 `.so` 和 GTK3 仍需系统提供）；
+- 无 WebKit2 / Python3 时自动改用系统 Chromium 系浏览器 `--app` 独立窗口或 Firefox 专用窗口（见上一条）；
+- 都没有时回退普通浏览器网页模式；无桌面环境可用 `./launch.sh -cli` 或 `./launch.sh -web -no-open`。可用 `USB_AI_AGENT_WINDOW_BACKEND=webkit|chromium|firefox|browser` 强制指定后端，或用 `USB_AI_AGENT_BROWSER=/path/to/browser` 指定浏览器。
 
 **Q：界面老是闪烁、出现白块或花屏？**
-A：这是部分国产 ARM 设备（如飞腾 + UKUI/Wayland）下 GTK3 + WebKitGTK 的 GL/DMABUF 加速合成兼容性问题。程序现在默认：
-- 存在 `DISPLAY` 时优先走 X11（XWayland）后端；
-- 强制 WebKit 软件渲染（禁用 DMABUF 渲染器、加速合成、WebGL 与加速 2D 画布，并令 GTK 不走 GL）；
-- 移除界面里的毛玻璃（backdrop blur）效果；
+A：这是部分国产 ARM 设备（如飞腾 + UKUI/Wayland）下 GTK3 + WebKitGTK 的 GL/DMABUF 加速合成兼容性问题。程序会自动判断：
+- Wayland 会话 + 可用 GPU 渲染节点（`/dev/dri/renderD*`）+ WebKitGTK ≥ 2.42：默认使用 Wayland 原生后端 + 硬件加速（性能模式，高分屏下更流畅）；
+- 旧版 WebKitGTK 4.0（2.28/2.38 等）或 X11 环境：默认走 X11（XWayland）+ 软件渲染兼容模式（禁用 DMABUF 渲染器、加速合成、WebGL 与加速 2D 画布，令 GTK 不走 GL，并关闭阴影/过渡/动画），规避闪烁与白块；
 - 窗口底色与当前主题一致，避免加载时闪白/闪黑。
 
-正常使用无需额外配置。若你的设备 GPU 加速正常、想尝试硬件渲染，可用 `USB_AI_AGENT_ENABLE_GPU=1 ./launch.sh`；想强制 Wayland 原生后端可用 `USB_AI_AGENT_WAYLAND_NATIVE=1 ./launch.sh`。若仍有异常，可临时用 `./launch.sh -web` 在浏览器中打开同一界面。
+启动日志会打印当前渲染模式。若出现异常可显式指定：`USB_AI_AGENT_RENDER_MODE=compatible ./launch.sh` 强制 X11 软件兼容模式；`USB_AI_AGENT_RENDER_MODE=performance ./launch.sh` 强制 Wayland 原生 + 硬件加速；也支持 `USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0`。若仍有异常，可临时用 `./launch.sh -web` 在浏览器中打开同一界面。
 
 **Q：怎么切换浅色背景 / 深色主题？**
 A：在桌面窗口或网页界面右上角点击太阳/月亮图标即可一键切换；也可以在“接口与模型设置”弹窗中选择“界面主题”（深色/浅色），保存后写入 `config.json` 的 `"theme": "light"` 或 `"dark"`，下次启动自动沿用。终端模式可手动编辑 `config.json` 里的 `theme` 字段：
@@ -608,13 +665,19 @@ A：在桌面窗口或网页界面右上角点击太阳/月亮图标即可一键
 ```
 
 **Q：默认窗口多大？字体能跟随系统字体大小吗？**
-A：桌面窗口默认 800×600（窗口内容区，缩放时布局自适应；宽度小于 760px 时侧边栏折叠为抽屉），最小 640×480。界面文字采用 `rem` 相对字号，桌面窗口启动时读取系统 GTK 字体族与字号（`gtk-font-name` / `gtk-xft-dpi`，以默认 10pt/96dpi 对应 16px 根字号）并注入页面，系统调大/调小字体后界面文字会同步缩放并实时更新；浏览器模式跟随浏览器默认字号和页面缩放。默认窗口大小也可用 `desktop_app.py --size 1000x700` 手动指定。
+A：桌面窗口默认 800×600（窗口内容区，缩放时布局自适应；宽度小于 760px 时侧边栏折叠为抽屉），最小 640×480。界面文字采用 `rem` 相对字号，WebKit2 桌面窗口启动时读取系统 GTK 字体族与字号（`gtk-font-name` / `gtk-xft-dpi`，以默认 10pt/96dpi 对应 16px 根字号）并注入页面，系统调大/调小字体后界面文字会同步缩放并实时更新；Chromium/Firefox 独立窗口同样按 800×600 打开，字体跟随系统/浏览器设置；浏览器模式跟随浏览器默认字号与页面缩放。WebKit2 窗口默认大小也可用 `desktop_app.py --size 1000x700` 手动指定。
 
 **Q：网页/桌面窗口模式下怎么重新配置？**
 A：点击窗口右上角的模型徽标（或左下角“接口与模型设置”），修改后点“测试连接”再保存；终端模式输入 `/settings`。
 
 **Q：提示“API Key 无效（HTTP 401）”或“接口地址或模型不存在（HTTP 404）”？**
 A：在设置里检查：Base URL 是否要带 `/v1`（不同服务商规则不同）、API 格式是否选对、模型名是否可用（可点“拉取模型”验证）、Key 是否有该模型权限/余额。设置里的“测试连接”可快速定位。
+
+**Q：思考过程怎么打开 / 关闭？**
+A：对话里每条思考过程默认折叠，点击“思考过程”后的“展开 / 收起”即可逐条打开或关闭；设置弹窗的“思考过程显示”可选择“折叠显示（默认）”“默认展开”或“隐藏思考过程”，保存后写入 `config.json` 的 `reasoningMode`。
+
+**Q：上下文窗口和最大输出 tokens 怎么按模型配置？**
+A：内置服务商预设为常见模型配置了默认上下文窗口（tokens）与最大输出（tokens）。在设置弹窗选择服务商 / 模型时会自动填入“模型默认参数”，可手动修改并保存，也可点击“恢复模型默认”；`config.json` 中对应 `contextWindow` 与 `maxTokens`。后端按 `contextWindow` 估算裁剪历史（预留最大输出、系统提示和工具定义占用），并将 `maxTokens` 发送给 Anthropic / OpenAI 兼容接口（OpenAI GPT-5 / o 系列用 `max_completion_tokens`）。
 
 **Q：回复很慢或超时？**
 A：推理型模型（如 `deepseek-reasoner`）或长上下文会变慢；可在 `config.json` 里调大 `requestTimeoutSec`（或在设置 → 高级设置里修改）。如果目标机器需要代理才能访问外网，在设置/向导里填写代理地址，或设置 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量。

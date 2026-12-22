@@ -1,3 +1,74 @@
+usb-ai-agent (0.1.5-7) unstable; urgency=medium
+
+  * Add multi-model management: the settings dialog shows configured model
+    profiles as side-by-side cards (add / edit / delete / set active), and the
+    topbar model button opens a menu listing all models for quick switching.
+  * Add session context menu (rename / delete) and user message editing with
+    resend (truncates the conversation at the edited message and regenerates),
+    plus copy-message action.
+  * Allow right-clicking the data directory footer to open the data directory,
+    reports directory or home directory in the system file manager.
+  * Make maxToolRounds default to 0 (unlimited), with an optional positive
+    limit in advanced settings.
+  * Fix desktop window lag on high-DPI Wayland devices: automatically use the
+    Wayland backend with hardware acceleration when a GPU render node is
+    available and WebKitGTK >= 2.42, falling back to the existing X11/software
+    compatible mode on older WebKitGTK (e.g. 4.0/2.28); log the selected mode
+    and support USB_AI_AGENT_RENDER_MODE=auto|performance|compatible overrides.
+  * Reduce redraw cost in software mode by disabling radial gradients, shadows,
+    transitions and animations via a reduce-effects class.
+  * Fix taskbar showing the Python icon on some desktops (e.g. Kylin V11 /
+    UKUI Wayland): set the GTK program name / WM_CLASS (app_id) to
+    usb-ai-agent, add StartupWMClass to the .desktop entry, and for portable
+    runs install a user-level usb-ai-agent.desktop plus user hicolor icon so
+    taskbars that resolve icons via desktop files match the app correctly.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 15:30:00 +0800
+
+usb-ai-agent (0.1.5-6) unstable; urgency=medium
+
+  * Bundle WebKit2GTK 4.0 GI typelibs (WebKit2/WebKit2WebExtension/
+    JavaScriptCore-4.0, Soup-2.4, SoupGNOME-2.4) together with the 4.1 ones,
+    so systems that provide the libwebkit2gtk-4.0 runtime but not
+    gir1.2-webkit2-4.0 (e.g. Kylin V10 SP1) can open the native desktop
+    window without installing extra packages.
+  * desktop_app.py: detect the available WebKit2 runtime version and check
+    the matching typelibs individually instead of treating any system
+    WebKit2 typelib as sufficient.
+  * Bump the single-file payload tag and verify bundled typelibs exist so
+    existing .usb-ai-agent/ directories refresh their scripts and typelibs.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 14:50:00 +0800
+
+usb-ai-agent (0.1.5-5) unstable; urgency=medium
+
+  * Add configurable reasoning display mode (collapsed / expanded / hidden)
+    and make every reasoning block clickable to expand or collapse.
+  * Add model default context window and max output tokens for provider
+    presets; settings auto-fill them when choosing a model and allow
+    overriding, with one-click restore and CLI /model support.
+  * Trim conversation history by estimated tokens against the model context
+    window (reserving output tokens, system prompt and tool schemas), and
+    apply max output tokens to OpenAI-compatible requests as well
+    (max_completion_tokens for OpenAI GPT-5 / o-series).
+  * Rebuild static binaries for amd64/arm64/loong64/mips64el with Go 1.22.1;
+    sw64 binary still uses the platform prebuilt until rebuilt there.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 14:45:00 +0800
+
+usb-ai-agent (0.1.5-4) unstable; urgency=medium
+
+  * Open a standalone app-style window without WebKit2GTK: when GTK/WebKit2 or
+    Python3 is unavailable, launch.sh falls back to Chromium-family --app mode
+    or a dedicated Firefox profile with hidden toolbars, and stops the local
+    server automatically when the window closes.
+  * Detect common Chromium-based browsers (including /opt/desktop-entry
+    installs) and prefer X11/XWayland for the Firefox fallback.
+  * Bump the single-file payload tag so existing extracted .usb-ai-agent/
+    directories pick up the updated launcher scripts.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 14:20:00 +0800
+
 usb-ai-agent (0.1.5-3) unstable; urgency=medium
 
   * Recognize mips64/mips64el/mips64le in launch.sh, desktop_app.py and the

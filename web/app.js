@@ -40,7 +40,21 @@
     renderTimer: null,
     lastRunError: null,
     settingsAutoOpened: false,
+    settingsModels: [],
+    settingsEditingId: null,
+    activeModelId: null,
+    actionConfirmHandler: null,
   };
+
+  const DEFAULT_MODEL_LIMITS = { contextWindow: 128000, maxOutputTokens: 8192 };
+
+  function normalizeReasoningMode(mode) {
+    return mode === 'expanded' || mode === 'hidden' ? mode : 'collapsed';
+  }
+
+  function reasoningMode() {
+    return normalizeReasoningMode(state.cfg && state.cfg.reasoningMode);
+  }
 
   // ---------------------------------------------------------------------------
   // 基础工具
@@ -99,6 +113,86 @@
     if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
     if (d.getFullYear() === now.getFullYear()) return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+      return copied;
+    }
+  }
+
+  function closeContextMenu() {
+    const menu = $('contextMenu');
+    if (!menu) return;
+    menu.hidden = true;
+    menu.innerHTML = '';
+  }
+
+  function showContextMenu(x, y, items) {
+    const menu = $('contextMenu');
+    if (!menu) return;
+    menu.innerHTML = '';
+    for (const item of items || []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'context-menu-item' + (item.danger ? ' danger' : '');
+      btn.textContent = item.label;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeContextMenu();
+        if (typeof item.onClick === 'function') item.onClick();
+      });
+      menu.appendChild(btn);
+    }
+    menu.hidden = false;
+    const rect = menu.getBoundingClientRect();
+    const left = Math.max(4, Math.min(x, window.innerWidth - rect.width - 4));
+    const top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 4));
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+  }
+
+  function openActionConfirm(opts) {
+    state.actionConfirmHandler = opts && opts.onConfirm ? opts.onConfirm : null;
+    $('actionConfirmTitle').textContent = (opts && opts.title) || '确认操作';
+    $('actionConfirmMessage').textContent = (opts && opts.message) || '';
+    const okBtn = $('actionConfirmOkBtn');
+    okBtn.textContent = (opts && opts.confirmText) || '确定';
+    okBtn.className = 'primary-btn' + (opts && opts.danger ? ' danger' : '');
+    okBtn.disabled = false;
+    $('actionConfirmCancelBtn').disabled = false;
+    $('actionConfirmModal').hidden = false;
+    setTimeout(() => okBtn.focus(), 30);
+  }
+
+  function closeActionConfirm() {
+    state.actionConfirmHandler = null;
+    $('actionConfirmModal').hidden = true;
+  }
+
+  async function runActionConfirm() {
+    const fn = state.actionConfirmHandler;
+    if (!fn) { closeActionConfirm(); return; }
+    $('actionConfirmOkBtn').disabled = true;
+    $('actionConfirmCancelBtn').disabled = true;
+    try {
+      await fn();
+    } finally {
+      closeActionConfirm();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -262,27 +356,164 @@
     if (force || near) el.scrollTop = el.scrollHeight;
   }
 
-  function appendUserBubble(text) {
+  function appendUserBubble(text, opts) {
+    opts = opts || {};
     removeEmptyState();
     const row = document.createElement('div');
     row.className = 'msg user';
+    if (typeof opts.index === 'number') row.dataset.index = String(opts.index);
+    const wrap = document.createElement('div');
+    wrap.className = 'user-msg-wrap';
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
     bubble.textContent = text;
-    row.appendChild(bubble);
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'msg-action-btn';
+    editBtn.textContent = '编辑';
+    editBtn.title = '编辑后重新发送';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'msg-action-btn';
+    copyBtn.textContent = '复制';
+    copyBtn.title = '复制这条消息';
+    actions.append(editBtn, copyBtn);
+    wrap.append(bubble, actions);
+    row.appendChild(wrap);
+    if (typeof opts.index === 'number') {
+      const idx = opts.index;
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startEditUserMessage(idx);
+      });
+      copyBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const ok = await copyTextToClipboard(text);
+        if (ok) toast('已复制消息');
+      });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showContextMenu(e.clientX, e.clientY, [
+          { label: '编辑并重新发送', onClick: () => startEditUserMessage(idx) },
+          { label: '复制消息', onClick: async () => {
+            const ok = await copyTextToClipboard(text);
+            if (ok) toast('已复制消息');
+          } },
+        ]);
+      });
+    }
     $('messages').appendChild(row);
     scrollToBottom(true);
   }
 
-  function buildReasoningBlock(text) {
+  function startEditUserMessage(index) {
+    if (state.running) {
+      toast('任务执行中，请先等待完成或点击“停止”');
+      return;
+    }
+    const msg = state.messages[index];
+    if (!msg || msg.role !== 'user') return;
+    const row = $('messages').querySelector('.msg.user[data-index="' + String(index) + '"]');
+    if (!row) return;
+    const wrap = row.querySelector('.user-msg-wrap');
+    if (!wrap) return;
+    const existing = wrap.querySelector('.edit-wrap');
+    if (existing) {
+      const oldInput = existing.querySelector('.edit-input');
+      if (oldInput) oldInput.focus();
+      return;
+    }
+    const bubble = wrap.querySelector('.bubble');
+    const actions = wrap.querySelector('.msg-actions');
+    if (bubble) bubble.hidden = true;
+    if (actions) actions.hidden = true;
+
+    const editor = document.createElement('div');
+    editor.className = 'edit-wrap';
+    const ta = document.createElement('textarea');
+    ta.className = 'edit-input';
+    ta.value = msg.content || '';
+    ta.rows = 2;
+    const hint = document.createElement('div');
+    hint.className = 'edit-hint';
+    hint.textContent = 'Ctrl+Enter 发送 · Esc 取消';
+    const btnRow = document.createElement('div');
+    btnRow.className = 'edit-actions';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'ghost-btn small';
+    cancelBtn.textContent = '取消';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.className = 'primary-btn small';
+    submitBtn.textContent = '保存并重新发送';
+    btnRow.append(cancelBtn, submitBtn);
+    editor.append(ta, hint, btnRow);
+    wrap.appendChild(editor);
+
+    const resize = () => {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(Math.max(ta.scrollHeight, 60), 260) + 'px';
+    };
+    const cancel = () => {
+      editor.remove();
+      if (bubble) bubble.hidden = false;
+      if (actions) actions.hidden = false;
+    };
+    const submit = () => {
+      const text = ta.value.trim();
+      if (!text) {
+        toast('消息不能为空', 'error');
+        ta.focus();
+        return;
+      }
+      if (state.running) return;
+      sendMessage(text, { editIndex: index });
+    };
+    cancelBtn.addEventListener('click', cancel);
+    submitBtn.addEventListener('click', submit);
+    ta.addEventListener('input', resize);
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancel();
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    resize();
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
+  }
+
+  function buildReasoningBlock(text, opts) {
+    const mode = reasoningMode();
+    if (mode === 'hidden' && !(opts && opts.force)) return null;
     const details = document.createElement('details');
     details.className = 'reasoning';
+    if (opts && opts.hidden) details.hidden = true;
+    details.open = mode === 'expanded';
     const summary = document.createElement('summary');
-    summary.textContent = '思考过程';
+    const title = document.createElement('span');
+    title.className = 'reasoning-title';
+    title.textContent = '思考过程';
+    const action = document.createElement('span');
+    action.className = 'reasoning-action';
+    summary.append(title, action);
     const body = document.createElement('div');
     body.className = 'reasoning-text';
-    body.textContent = text;
+    body.textContent = text || '';
     details.append(summary, body);
+    const sync = () => {
+      action.textContent = details.open ? '收起' : '展开';
+      details.setAttribute('aria-expanded', details.open ? 'true' : 'false');
+    };
+    details.addEventListener('toggle', sync);
+    sync();
     return details;
   }
 
@@ -460,7 +691,10 @@
     const main = document.createElement('div');
     main.className = 'assistant-main';
 
-    if (m.reasoning) main.appendChild(buildReasoningBlock(m.reasoning));
+    if (m.reasoning) {
+      const rb = buildReasoningBlock(m.reasoning);
+      if (rb) main.appendChild(rb);
+    }
     if (m.content) {
       const md = document.createElement('div');
       md.className = 'md';
@@ -495,8 +729,9 @@
     for (const m of state.messages) {
       if (m.role === 'tool') toolResults[m.tool_call_id] = m;
     }
-    for (const m of state.messages) {
-      if (m.role === 'user') appendUserBubble(m.content);
+    for (let mi = 0; mi < state.messages.length; mi++) {
+      const m = state.messages[mi];
+      if (m.role === 'user') appendUserBubble(m.content, { index: mi });
       else if (m.role === 'assistant') appendAssistantFromMessage(m, toolResults);
     }
     scrollToBottom(true);
@@ -517,14 +752,8 @@
     const main = document.createElement('div');
     main.className = 'assistant-main';
 
-    const reasoning = document.createElement('details');
-    reasoning.className = 'reasoning';
-    reasoning.hidden = true;
-    const rSummary = document.createElement('summary');
-    rSummary.textContent = '思考过程';
-    const rText = document.createElement('div');
-    rText.className = 'reasoning-text';
-    reasoning.append(rSummary, rText);
+    const reasoning = buildReasoningBlock('', { force: true, hidden: true });
+    const rText = reasoning.querySelector('.reasoning-text');
 
     const content = document.createElement('div');
     content.className = 'md';
@@ -559,8 +788,9 @@
       state.renderTimer = null;
       const lv = state.live;
       if (!lv) return;
+      lv.reasoning.hidden = reasoningMode() === 'hidden';
       if (lv.rawReasoning) {
-        lv.reasoning.hidden = false;
+        if (reasoningMode() !== 'hidden') lv.reasoning.hidden = false;
         lv.rText.textContent = lv.rawReasoning;
       }
       lv.content.innerHTML = renderMarkdown(lv.rawContent);
@@ -573,8 +803,10 @@
     live.finalized = true;
     live.status.hidden = true;
     if (msg.reasoning) {
-      live.reasoning.hidden = false;
       live.rText.textContent = msg.reasoning;
+      live.reasoning.hidden = reasoningMode() === 'hidden';
+    } else {
+      live.reasoning.hidden = true;
     }
     live.rawContent = msg.content || '';
     if (msg.content) {
@@ -625,7 +857,7 @@
       case 'reasoning': {
         const live = ensureLive();
         live.rawReasoning += ev.text || '';
-        live.reasoning.hidden = false;
+        if (reasoningMode() !== 'hidden') live.reasoning.hidden = false;
         scheduleLiveRender(live);
         break;
       }
@@ -782,7 +1014,8 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'session-item' + (s.id === state.sessionId ? ' active' : '');
-      btn.title = s.title || '';
+      btn.dataset.id = s.id;
+      btn.title = (s.title || '') + '\n右键可重命名或删除';
       btn.innerHTML = `
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.4-4.1-1L3 21l1.5-5.2A8.5 8.5 0 1 1 21 12Z"/></svg>
         <span class="session-item-text">
@@ -792,8 +1025,106 @@
       btn.querySelector('.session-item-title').textContent = s.title || '历史对话';
       btn.querySelector('.session-item-time').textContent = `${formatSessionTime(s.updatedAt || s.createdAt)} · ${s.messageCount || 0} 条`;
       btn.addEventListener('click', () => openSession(s.id));
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showContextMenu(e.clientX, e.clientY, [
+          { label: '重命名', onClick: () => startRenameSession(s.id) },
+          { label: '删除会话', danger: true, onClick: () => confirmDeleteSession(s) },
+        ]);
+      });
       list.appendChild(btn);
     }
+  }
+
+  function startRenameSession(id) {
+    const s = state.sessions.find((item) => item.id === id);
+    if (!s) return;
+    const btn = Array.prototype.slice.call(document.querySelectorAll('.session-item')).find((el) => el.dataset.id === id);
+    if (!btn) return;
+    const titleEl = btn.querySelector('.session-item-title');
+    if (!titleEl) return;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'session-rename-input';
+    input.value = s.title || '';
+    input.maxLength = 80;
+    titleEl.replaceWith(input);
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const val = input.value.trim();
+      if (!save || !val || val === (s.title || '')) {
+        renderSessions();
+        return;
+      }
+      try {
+        await api('/api/sessions/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          body: JSON.stringify({ title: val }),
+        });
+        if (state.sessionId === id) {
+          state.sessionTitle = val;
+          $('chatTitle').textContent = val;
+        }
+        await refreshSessions();
+        toast('会话已重命名');
+      } catch (e) {
+        toast('重命名失败：' + e.message, 'error');
+        renderSessions();
+      }
+    };
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.focus();
+    input.select();
+  }
+
+  function confirmDeleteSession(s) {
+    if (state.running) {
+      toast('任务执行中，请先等待完成或点击“停止”');
+      return;
+    }
+    openActionConfirm({
+      title: '删除会话',
+      message: `确定删除会话「${s.title || '历史对话'}」吗？该会话文件会从 U 盘 data/sessions/ 中删除，删除后无法恢复。`,
+      confirmText: '删除',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await api('/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE' });
+          if (state.sessionId === s.id) {
+            state.sessionId = null;
+            state.sessionTitle = '';
+            state.messages = [];
+            state.live = null;
+            $('chatTitle').textContent = '新对话';
+            renderMessages();
+          }
+          await refreshSessions();
+          toast('会话已删除');
+        } catch (e) {
+          toast('删除失败：' + e.message, 'error');
+        }
+      },
+    });
+  }
+
+  function openDataDirInFileManager(target) {
+    api('/api/open-path', { method: 'POST', body: JSON.stringify({ target: target || 'data' }) })
+      .then(() => toast('已在文件管理器中打开'))
+      .catch((e) => toast('打开文件管理器失败：' + e.message, 'error'));
   }
 
   async function refreshSessions() {
@@ -856,7 +1187,8 @@
   // 发送与停止
   // ---------------------------------------------------------------------------
 
-  async function sendMessage(rawText) {
+  async function sendMessage(rawText, opts) {
+    opts = opts || {};
     const text = String(rawText || '').trim();
     if (!text || state.running) return;
     if (!state.cfg || !state.meta || state.meta.needsSetup) {
@@ -864,19 +1196,35 @@
       toast('请先填写 API 地址和 API Key');
       return;
     }
+    const editIndex = (typeof opts.editIndex === 'number') ? opts.editIndex : null;
+    if (editIndex !== null) {
+      if (!state.sessionId) {
+        toast('新对话尚未保存，无法编辑消息', 'error');
+        return;
+      }
+      const target = state.messages[editIndex];
+      if (!target || target.role !== 'user') {
+        toast('只能编辑用户消息', 'error');
+        return;
+      }
+      state.messages = state.messages.slice(0, editIndex);
+      renderMessages();
+    }
     removeEmptyState();
     state.running = true;
     state.lastRunError = null;
     state.live = null;
     setRunningUI(true);
 
-    appendUserBubble(text);
+    const userIndex = editIndex !== null ? editIndex : state.messages.length;
+    appendUserBubble(text, { index: userIndex });
     state.messages.push({ role: 'user', content: text, ts: Date.now() });
     $('input').value = '';
     autoResize();
     scrollToBottom(true);
 
     const payload = { sessionId: state.sessionId, message: text };
+    if (editIndex !== null) payload.editIndex = editIndex;
     const canFetchStream = typeof fetch === 'function'
       && typeof ReadableStream === 'function'
       && typeof TextDecoder === 'function';
@@ -987,6 +1335,69 @@
     return p && p.models ? p.models.slice() : [];
   }
 
+  function normalizeModelLimits(d) {
+    const cw = Number(d && d.contextWindow);
+    const mo = Number(d && d.maxOutputTokens);
+    return {
+      contextWindow: Number.isFinite(cw) && cw > 0 ? Math.round(cw) : DEFAULT_MODEL_LIMITS.contextWindow,
+      maxOutputTokens: Number.isFinite(mo) && mo > 0 ? Math.round(mo) : DEFAULT_MODEL_LIMITS.maxOutputTokens,
+    };
+  }
+
+  function matchModelDefaultsInMap(map, model) {
+    const lower = String(model || '').trim().toLowerCase();
+    if (!lower || !map) return null;
+    let bestKey = '';
+    for (const key of Object.keys(map)) {
+      const lk = String(key || '').trim().toLowerCase();
+      if (!lk) continue;
+      if (lower === lk || lower.indexOf(lk) === 0) {
+        if (lk.length > bestKey.length) bestKey = key;
+      }
+    }
+    return bestKey ? normalizeModelLimits(map[bestKey]) : null;
+  }
+
+  function lookupModelDefaults(providerId, model) {
+    const p = providerById(providerId);
+    if (p) {
+      const hit = matchModelDefaultsInMap(p.modelDefaults, model);
+      if (hit) return { known: true, defaults: hit };
+    }
+    // 自定义接口填写常见模型名时，也按内置模型默认值匹配
+    for (const prov of state.providers) {
+      const hit = matchModelDefaultsInMap(prov.modelDefaults, model);
+      if (hit) return { known: true, defaults: hit };
+    }
+    if (p && p.defaults) return { known: false, defaults: normalizeModelLimits(p.defaults) };
+    return { known: false, defaults: { ...DEFAULT_MODEL_LIMITS } };
+  }
+
+  function modelDefaultsFor(providerId, model) {
+    return lookupModelDefaults(providerId, model).defaults;
+  }
+
+  function updateModelDefaultsHint() {
+    const model = $('modelInput').value.trim();
+    const res = lookupModelDefaults($('providerSelect').value, model);
+    const d = res.defaults;
+    const hint = $('modelDefaultsHint');
+    if (!hint) return;
+    const lead = res.known
+      ? `模型 ${model} 默认`
+      : (model ? '未在内置模型目录中，按服务商默认' : '未填写模型，按服务商默认');
+    hint.textContent = `${lead}：上下文窗口 ${d.contextWindow.toLocaleString()} tokens · 最大输出 ${d.maxOutputTokens.toLocaleString()} tokens；切换服务商/模型自动填入，可手动修改。`;
+  }
+
+  function applyModelDefaults(force) {
+    const d = modelDefaultsFor($('providerSelect').value, $('modelInput').value.trim());
+    if (force) {
+      if ($('contextWindowInput')) $('contextWindowInput').value = d.contextWindow;
+      if ($('maxTokensInput')) $('maxTokensInput').value = d.maxOutputTokens;
+    }
+    updateModelDefaultsHint();
+  }
+
   function populateProviderSelect() {
     const sel = $('providerSelect');
     sel.innerHTML = '';
@@ -1051,30 +1462,266 @@
     if (meta) meta.setAttribute('content', t === 'light' ? 'light' : 'dark');
   }
 
-  function openSettings(firstRun) {
+  function cloneModelProfile(m) {
+    m = m || {};
+    return {
+      id: m.id || '',
+      name: m.name || '',
+      provider: m.provider || 'custom',
+      apiFormat: m.apiFormat || 'openai',
+      baseUrl: m.baseUrl || '',
+      model: m.model || '',
+      apiKey: m.apiKey || '',
+      contextWindow: Number(m.contextWindow) || 0,
+      maxTokens: Number(m.maxTokens) || 0,
+    };
+  }
+
+  function generateModelId() {
+    let id;
+    do {
+      id = 'm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    } while ((state.settingsModels || []).some((m) => m.id === id) || (state.cfg && (state.cfg.models || []).some((m) => m.id === id)));
+    return id;
+  }
+
+  function modelProfilesFromConfig(cfg) {
+    if (cfg && cfg.models && cfg.models.length) return cfg.models.map(cloneModelProfile);
+    if (!cfg) return [];
+    return [cloneModelProfile({
+      id: cfg.activeModelId || 'default',
+      provider: cfg.provider,
+      apiFormat: cfg.apiFormat,
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+      apiKey: cfg.apiKey,
+      contextWindow: cfg.contextWindow,
+      maxTokens: cfg.maxTokens,
+    })];
+  }
+
+  function profileDisplayName(mp) {
+    if (!mp) return '未配置模型';
+    if (mp.name) return mp.name;
+    const p = providerById(mp.provider);
+    const pn = p ? p.name : (mp.provider || '自定义');
+    return `${pn} · ${mp.model || '未填写模型'}`;
+  }
+
+  function profileSubLabel(mp) {
+    if (!mp) return '';
+    const p = providerById(mp.provider);
+    const pn = p ? p.name : (mp.provider || '自定义');
+    const parts = [];
+    if (mp.name) parts.push(`${pn} · ${mp.model || '未填写模型'}`);
+    else if (mp.baseUrl) parts.push(mp.baseUrl);
+    return parts.join(' · ');
+  }
+
+  function activeModelProfile() {
     const cfg = state.cfg || {};
+    const models = modelProfilesFromConfig(cfg);
+    if (!models.length) return null;
+    const id = state.activeModelId || cfg.activeModelId;
+    return models.find((m) => m.id === id) || models[0];
+  }
+
+  function settingsModelById(id) {
+    return (state.settingsModels || []).find((m) => m.id === id) || null;
+  }
+
+  function loadSettingsModelToForm(id) {
+    const m = settingsModelById(id);
+    if (!m) return;
+    state.settingsEditingId = m.id;
     if (!$('providerSelect').options.length) populateProviderSelect();
-    $('themeSelect').value = normalizeTheme(cfg.theme);
-    const providerId = state.providers.some((p) => p.id === cfg.provider) ? cfg.provider : 'custom';
+    const providerId = state.providers.some((p) => p.id === m.provider) ? m.provider : 'custom';
     $('providerSelect').value = providerId;
-    $('apiFormatSelect').value = cfg.apiFormat || 'openai';
-    $('baseUrlInput').value = cfg.baseUrl || '';
-    $('apiKeyInput').value = cfg.apiKey || '';
+    $('apiFormatSelect').value = m.apiFormat || 'openai';
+    $('baseUrlInput').value = m.baseUrl || '';
+    $('apiKeyInput').value = m.apiKey || '';
     $('apiKeyInput').type = 'password';
     $('toggleKeyBtn').textContent = '显示';
-    $('modelInput').value = cfg.model || '';
+    $('modelInput').value = m.model || '';
+    $('profileNameInput').value = m.name || '';
+    const defaults = modelDefaultsFor(providerId, m.model || '');
+    $('contextWindowInput').value = (m.contextWindow > 0) ? m.contextWindow : defaults.contextWindow;
+    $('maxTokensInput').value = (m.maxTokens > 0) ? m.maxTokens : defaults.maxOutputTokens;
+    state.fetchedModels = [];
+    setModelList(providerModels(providerId));
+    updateProviderNote(providerId, false);
+    updateModelDefaultsHint();
+    setTestResult('', '');
+  }
+
+  function commitSettingsFormToModel() {
+    const m = settingsModelById(state.settingsEditingId);
+    if (!m) return;
+    m.name = $('profileNameInput').value.trim();
+    m.provider = $('providerSelect').value;
+    m.apiFormat = $('apiFormatSelect').value;
+    m.baseUrl = $('baseUrlInput').value.trim();
+    m.model = $('modelInput').value.trim();
+    m.apiKey = $('apiKeyInput').value.trim();
+    const defaults = modelDefaultsFor(m.provider, m.model);
+    m.contextWindow = numVal('contextWindowInput', defaults.contextWindow);
+    m.maxTokens = numVal('maxTokensInput', defaults.maxOutputTokens);
+  }
+
+  function switchToSettingsModel(id) {
+    if (!settingsModelById(id)) return;
+    if (state.settingsEditingId === id) return;
+    commitSettingsFormToModel();
+    loadSettingsModelToForm(id);
+    renderModelCards();
+  }
+
+  function renderModelCards() {
+    const box = $('modelCards');
+    if (!box) return;
+    box.innerHTML = '';
+    for (const m of state.settingsModels) {
+      const card = document.createElement('div');
+      card.className = 'model-card'
+        + (m.id === state.settingsEditingId ? ' editing' : '')
+        + (m.id === state.activeModelId ? ' active' : '');
+      card.dataset.id = m.id;
+
+      const head = document.createElement('div');
+      head.className = 'model-card-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'model-card-name';
+      nameEl.textContent = profileDisplayName(m);
+      head.appendChild(nameEl);
+      if (m.id === state.activeModelId) {
+        const badge = document.createElement('span');
+        badge.className = 'model-card-active';
+        badge.textContent = '使用中';
+        head.appendChild(badge);
+      }
+
+      const sub = document.createElement('div');
+      sub.className = 'model-card-sub';
+      const provider = providerById(m.provider);
+      const pname = provider ? provider.name : (m.provider || '自定义');
+      sub.textContent = `${pname} · ${m.model || '未填写模型'}`;
+
+      const url = document.createElement('div');
+      url.className = 'model-card-url';
+      url.textContent = m.baseUrl || '未填写 API 地址';
+      url.title = url.textContent;
+
+      const actions = document.createElement('div');
+      actions.className = 'model-card-actions';
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'ghost-btn small';
+      useBtn.textContent = m.id === state.activeModelId ? '当前使用中' : '设为当前';
+      useBtn.disabled = m.id === state.activeModelId;
+      useBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        commitSettingsFormToModel();
+        state.activeModelId = m.id;
+        renderModelCards();
+      });
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'ghost-btn small danger';
+      delBtn.textContent = '删除';
+      delBtn.disabled = state.settingsModels.length <= 1;
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (state.settingsModels.length <= 1) {
+          toast('至少保留一个模型配置', 'error');
+          return;
+        }
+        commitSettingsFormToModel();
+        const wasEditing = state.settingsEditingId === m.id;
+        state.settingsModels = state.settingsModels.filter((item) => item.id !== m.id);
+        if (state.activeModelId === m.id) state.activeModelId = state.settingsModels[0].id;
+        if (wasEditing) {
+          const nextId = state.activeModelId || state.settingsModels[0].id;
+          state.settingsEditingId = null;
+          loadSettingsModelToForm(nextId);
+        }
+        renderModelCards();
+      });
+      actions.append(useBtn, delBtn);
+
+      card.append(head, sub, url, actions);
+      card.addEventListener('click', () => {
+        if (m.id === state.settingsEditingId) return;
+        switchToSettingsModel(m.id);
+      });
+      box.appendChild(card);
+    }
+  }
+
+  function addSettingsModel() {
+    commitSettingsFormToModel();
+    const cur = settingsModelById(state.settingsEditingId);
+    const providerId = (cur && cur.provider && state.providers.some((p) => p.id === cur.provider)) ? cur.provider : 'deepseek';
+    const preset = providerById(providerId) || state.providers[0] || null;
+    const modelName = (preset && preset.models && preset.models.length) ? preset.models[0] : '';
+    const defaults = modelDefaultsFor(preset ? preset.id : 'custom', modelName);
+    const mp = cloneModelProfile({
+      id: generateModelId(),
+      name: '',
+      provider: preset ? preset.id : 'custom',
+      apiFormat: preset ? (preset.apiFormat || 'openai') : 'openai',
+      baseUrl: preset ? (preset.baseUrl || '') : '',
+      model: modelName,
+      apiKey: cur ? (cur.apiKey || '') : '',
+      contextWindow: defaults.contextWindow,
+      maxTokens: defaults.maxOutputTokens,
+    });
+    state.settingsModels.push(mp);
+    if (!state.activeModelId || !state.settingsModels.some((m) => m.id === state.activeModelId)) {
+      state.activeModelId = mp.id;
+    }
+    loadSettingsModelToForm(mp.id);
+    renderModelCards();
+    toast('已添加模型配置，填写/选择后点击“保存设置”生效');
+    setTimeout(() => $('modelInput').focus(), 30);
+  }
+
+  function openSettings(firstRun) {
+    closeModelMenu();
+    const cfg = state.cfg || {};
+    if (!$('providerSelect').options.length) populateProviderSelect();
+    state.settingsModels = modelProfilesFromConfig(cfg);
+    if (!state.settingsModels.length) {
+      state.settingsModels = [cloneModelProfile({
+        id: 'default',
+        provider: cfg.provider,
+        apiFormat: cfg.apiFormat,
+        baseUrl: cfg.baseUrl,
+        model: cfg.model,
+        apiKey: cfg.apiKey,
+        contextWindow: cfg.contextWindow,
+        maxTokens: cfg.maxTokens,
+      })];
+    }
+    const seen = {};
+    for (const m of state.settingsModels) {
+      if (!m.id || seen[m.id]) m.id = generateModelId();
+      seen[m.id] = true;
+    }
+    if (cfg.activeModelId && state.settingsModels.some((m) => m.id === cfg.activeModelId)) {
+      state.activeModelId = cfg.activeModelId;
+    } else if (!state.activeModelId || !state.settingsModels.some((m) => m.id === state.activeModelId)) {
+      state.activeModelId = state.settingsModels[0].id;
+    }
+    $('themeSelect').value = normalizeTheme(cfg.theme);
     $('proxyInput').value = cfg.proxy || '';
     $('skipTlsInput').checked = !!cfg.skipTlsVerify;
     $('requestTimeoutInput').value = cfg.requestTimeoutSec || 180;
     $('shellTimeoutInput').value = cfg.shellTimeoutSec || 60;
-    $('maxRoundsInput').value = cfg.maxToolRounds || 25;
+    $('maxRoundsInput').value = (cfg.maxToolRounds === undefined || cfg.maxToolRounds === null) ? 0 : cfg.maxToolRounds;
     $('maxOutputInput').value = cfg.maxOutputChars || 16000;
-    $('contextBudgetInput').value = cfg.contextCharBudget || 100000;
-    $('maxTokensInput').value = cfg.maxTokens || 8192;
-    state.fetchedModels = [];
-    setModelList(providerModels(providerId));
-    updateProviderNote(providerId, false);
-    setTestResult('', '');
+    $('reasoningModeSelect').value = normalizeReasoningMode(cfg.reasoningMode);
+    loadSettingsModelToForm(state.activeModelId);
+    renderModelCards();
     $('setupHint').hidden = !firstRun;
     $('settingsMeta').textContent = state.meta
       ? `配置保存在 ${state.meta.configPath} · 版本 v${state.meta.version}（${state.meta.platform}）`
@@ -1100,29 +1747,79 @@
     return Number.isFinite(n) ? n : fallback;
   }
 
-  function collectFormConfig() {
+  function collectFormConfig(singleModel) {
+    const settingsOpen = !$('settingsModal').hidden;
+    if (settingsOpen) commitSettingsFormToModel();
     const base = state.cfg || {};
-    return {
-      ...base,
-      provider: $('providerSelect').value,
-      apiFormat: $('apiFormatSelect').value,
-      baseUrl: $('baseUrlInput').value.trim(),
-      model: $('modelInput').value.trim(),
-      apiKey: $('apiKeyInput').value.trim(),
+    const globals = {
       theme: $('themeSelect').value,
       proxy: $('proxyInput').value.trim(),
       skipTlsVerify: $('skipTlsInput').checked,
       requestTimeoutSec: numVal('requestTimeoutInput', 180),
       shellTimeoutSec: numVal('shellTimeoutInput', 60),
-      maxToolRounds: numVal('maxRoundsInput', 25),
+      maxToolRounds: numVal('maxRoundsInput', 0),
       maxOutputChars: numVal('maxOutputInput', 16000),
-      contextCharBudget: numVal('contextBudgetInput', 100000),
-      maxTokens: numVal('maxTokensInput', 8192),
+      reasoningMode: $('reasoningModeSelect').value,
+    };
+    if (singleModel) {
+      const m = settingsModelById(state.settingsEditingId) || {};
+      const cfg = {
+        ...base,
+        ...globals,
+        provider: m.provider || $('providerSelect').value,
+        apiFormat: m.apiFormat || $('apiFormatSelect').value,
+        baseUrl: m.baseUrl || '',
+        model: m.model || '',
+        apiKey: m.apiKey || '',
+        contextWindow: m.contextWindow || numVal('contextWindowInput', 128000),
+        maxTokens: m.maxTokens || numVal('maxTokensInput', 8192),
+      };
+      delete cfg.models;
+      delete cfg.activeModelId;
+      return cfg;
+    }
+    const models = (state.settingsModels || []).map(cloneModelProfile);
+    let active = models.find((m) => m.id === state.activeModelId) || models[0] || {};
+    if (!active.id && models.length) active = models[0];
+    return {
+      ...base,
+      ...globals,
+      provider: active.provider || '',
+      apiFormat: active.apiFormat || 'openai',
+      baseUrl: active.baseUrl || '',
+      model: active.model || '',
+      apiKey: active.apiKey || '',
+      contextWindow: active.contextWindow || 128000,
+      maxTokens: active.maxTokens || 8192,
+      models: models,
+      activeModelId: active.id || state.activeModelId || '',
     };
   }
 
   async function saveSettings() {
-    const cfg = collectFormConfig();
+    commitSettingsFormToModel();
+    if (!state.settingsModels.length) {
+      toast('请至少配置一个模型', 'error');
+      return;
+    }
+    for (const m of state.settingsModels) {
+      if (!m.baseUrl) {
+        switchToSettingsModel(m.id);
+        toast(`模型「${profileDisplayName(m)}」缺少 API 地址`, 'error');
+        $('baseUrlInput').focus();
+        return;
+      }
+      if (!m.model) {
+        switchToSettingsModel(m.id);
+        toast(`模型「${profileDisplayName(m)}」缺少模型名称`, 'error');
+        $('modelInput').focus();
+        return;
+      }
+    }
+    if (!state.activeModelId || !state.settingsModels.some((m) => m.id === state.activeModelId)) {
+      state.activeModelId = state.settingsModels[0].id;
+    }
+    const cfg = collectFormConfig(false);
     if (!cfg.baseUrl) { toast('请填写 API 地址', 'error'); $('baseUrlInput').focus(); return; }
     if (!cfg.model) { toast('请填写模型名称', 'error'); $('modelInput').focus(); return; }
     const btn = $('settingsSaveBtn');
@@ -1131,7 +1828,9 @@
       const data = await api('/api/config', { method: 'POST', body: JSON.stringify(cfg) });
       applyConfigResponse(data);
       closeSettings();
-      if (!state.sessionId && !state.messages.length) renderMessages();
+      if (!state.running) {
+        renderMessages();
+      }
       toast('设置已保存');
     } catch (e) {
       toast(e.message, 'error');
@@ -1141,7 +1840,7 @@
   }
 
   async function testConnection() {
-    const cfg = collectFormConfig();
+    const cfg = collectFormConfig(true);
     if (!cfg.baseUrl) { setTestResult('fail', '请先填写 API 地址'); return; }
     if (!cfg.model) { setTestResult('fail', '请先填写模型名称'); return; }
     const btn = $('testBtn');
@@ -1162,7 +1861,7 @@
   }
 
   async function fetchModels() {
-    const cfg = collectFormConfig();
+    const cfg = collectFormConfig(true);
     if (!cfg.baseUrl) { toast('请先填写 API 地址', 'error'); return; }
     const btn = $('fetchModelsBtn');
     btn.disabled = true;
@@ -1186,30 +1885,114 @@
     }
   }
 
+  function renderModelMenu() {
+    const menu = $('modelMenu');
+    if (!menu) return;
+    menu.innerHTML = '';
+    const models = modelProfilesFromConfig(state.cfg);
+    const active = activeModelProfile();
+    const activeId = active ? active.id : state.activeModelId;
+    if (!models.length || !active) {
+      const empty = document.createElement('div');
+      empty.className = 'model-menu-empty';
+      empty.textContent = '尚未配置模型';
+      menu.appendChild(empty);
+    } else {
+      for (const m of models) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'model-menu-item' + (m.id === activeId ? ' active' : '');
+        const text = document.createElement('span');
+        text.className = 'model-menu-text';
+        const name = document.createElement('span');
+        name.className = 'model-menu-name';
+        name.textContent = profileDisplayName(m);
+        const sub = document.createElement('span');
+        sub.className = 'model-menu-sub';
+        const provider = providerById(m.provider);
+        const pname = provider ? provider.name : (m.provider || '自定义');
+        sub.textContent = `${pname} · ${m.model || '未填写模型'}`;
+        text.append(name, sub);
+        const check = document.createElement('span');
+        check.className = 'model-menu-check';
+        check.textContent = m.id === activeId ? '✓' : '';
+        item.append(text, check);
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeModelMenu();
+          if (m.id !== activeId) switchActiveModel(m.id);
+        });
+        menu.appendChild(item);
+      }
+    }
+    const sep = document.createElement('div');
+    sep.className = 'model-menu-sep';
+    menu.appendChild(sep);
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'model-menu-manage';
+    manage.textContent = '管理模型设置…';
+    manage.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeModelMenu();
+      openSettings(false);
+    });
+    menu.appendChild(manage);
+  }
+
+  function openModelMenu() {
+    renderModelMenu();
+    $('modelMenu').hidden = false;
+  }
+
+  function closeModelMenu() {
+    const menu = $('modelMenu');
+    if (menu) menu.hidden = true;
+  }
+
+  async function switchActiveModel(id) {
+    if (state.running) {
+      toast('任务执行中，请先等待完成或点击“停止”后再切换模型');
+      return;
+    }
+    try {
+      const data = await api('/api/active-model', { method: 'POST', body: JSON.stringify({ id: id }) });
+      applyConfigResponse(data);
+      const active = activeModelProfile();
+      toast('已切换模型：' + profileDisplayName(active));
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
   function applyConfigResponse(data) {
     if (!data) return;
     state.cfg = data.config;
     state.meta = data.meta;
     const cfg = state.cfg;
+    state.activeModelId = cfg.activeModelId || (cfg.models && cfg.models[0] && cfg.models[0].id) || null;
     applyTheme(cfg.theme);
-    const provider = providerById(cfg.provider);
+    const active = activeModelProfile();
     const badge = $('modelBadge');
     const badgeText = $('modelBadgeText');
     if (state.meta && state.meta.needsSetup) {
       badge.classList.add('unconfigured');
       badgeText.textContent = '未配置 · 点击设置';
       badge.title = '尚未完成接口配置，点击打开设置';
-    } else {
+    } else if (active) {
       badge.classList.remove('unconfigured');
-      const pname = provider ? provider.name : (cfg.provider || '自定义');
-      badgeText.textContent = `${pname} · ${cfg.model}`;
-      badge.title = `API 格式：${cfg.apiFormat} · ${cfg.baseUrl}（点击修改）`;
+      const provider = providerById(active.provider);
+      const pname = provider ? provider.name : (active.provider || '自定义');
+      badgeText.textContent = active.name || `${pname} · ${active.model}`;
+      badge.title = `当前模型：${pname}${active.model ? ' · ' + active.model : ''}\nAPI 格式：${active.apiFormat} · ${active.baseUrl}\n点击切换或管理模型`;
     }
     if ($('modeSelect')) $('modeSelect').value = cfg.permissionMode;
     updateModeBanner();
     const home = state.meta ? state.meta.home : '';
     $('storageInfo').textContent = home ? `数据目录：${home}` : '';
-    $('storageInfo').title = state.meta ? `配置：${state.meta.configPath}\n数据：${state.meta.dataDir}` : '';
+    $('storageInfo').title = state.meta
+      ? `配置：${state.meta.configPath}\n数据：${state.meta.dataDir}\n右键可打开文件管理器`
+      : '右键可打开文件管理器';
   }
 
   function updateModeBanner() {
@@ -1292,7 +2075,37 @@
   function bindEvents() {
     $('newChatBtn').addEventListener('click', newChat);
     $('settingsBtn').addEventListener('click', () => openSettings(false));
-    $('modelBadge').addEventListener('click', () => openSettings(false));
+    $('modelBadge').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menu = $('modelMenu');
+      if (menu && menu.hidden) openModelMenu();
+      else closeModelMenu();
+    });
+    $('addModelBtn').addEventListener('click', addSettingsModel);
+    $('storageInfo').addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showContextMenu(e.clientX, e.clientY, [
+        { label: '打开数据目录（文件管理器）', onClick: () => openDataDirInFileManager('data') },
+        { label: '打开报告目录', onClick: () => openDataDirInFileManager('reports') },
+        { label: '打开 U 盘根目录', onClick: () => openDataDirInFileManager('home') },
+      ]);
+    });
+    $('actionConfirmCancelBtn').addEventListener('click', closeActionConfirm);
+    $('actionConfirmOkBtn').addEventListener('click', runActionConfirm);
+    $('actionConfirmModal').addEventListener('mousedown', (e) => {
+      if (e.target === $('actionConfirmModal')) closeActionConfirm();
+    });
+    document.addEventListener('click', (e) => {
+      closeContextMenu();
+      const sw = $('modelSwitcher');
+      if (sw && !sw.contains(e.target)) closeModelMenu();
+    });
+    $('messages').addEventListener('scroll', closeContextMenu);
+    window.addEventListener('resize', () => {
+      closeContextMenu();
+      closeModelMenu();
+    });
     $('themeToggleBtn').addEventListener('click', async () => {
       const prev = normalizeTheme(state.cfg && state.cfg.theme);
       const next = prev === 'light' ? 'dark' : 'light';
@@ -1370,7 +2183,22 @@
       state.fetchedModels = [];
       setModelList(models);
       updateProviderNote(p.id, p.id !== 'custom');
+      applyModelDefaults(true);
       setTestResult('', '');
+    });
+
+    $('modelInput').addEventListener('change', () => applyModelDefaults(true));
+    $('modelInput').addEventListener('input', () => {
+      const hit = lookupModelDefaults($('providerSelect').value, $('modelInput').value);
+      if (hit.known) {
+        applyModelDefaults(true);
+      } else {
+        updateModelDefaultsHint();
+      }
+    });
+    $('resetModelDefaultsBtn').addEventListener('click', () => {
+      applyModelDefaults(true);
+      toast('已恢复当前模型的默认上下文与输出配置');
     });
 
     // 确认弹窗
@@ -1382,7 +2210,13 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (!$('confirmModal').hidden) {
+      if (!$('contextMenu').hidden) {
+        closeContextMenu();
+      } else if (!$('modelMenu').hidden) {
+        closeModelMenu();
+      } else if (!$('actionConfirmModal').hidden) {
+        closeActionConfirm();
+      } else if (!$('confirmModal').hidden) {
         answerConfirm(false);
       } else if (!$('settingsModal').hidden) {
         closeSettings();

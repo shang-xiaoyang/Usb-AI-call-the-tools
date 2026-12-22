@@ -240,16 +240,16 @@ func (a *App) runAgent(ctx context.Context, s *Session, env *RunEnv, emit func(E
 	}
 	specs := toolSpecs(tools)
 	maxRounds := env.Config.MaxToolRounds
-	if maxRounds <= 0 {
-		maxRounds = 25
-	}
 
-	for round := 1; round <= maxRounds; round++ {
+	for round := 1; ; round++ {
+		if maxRounds > 0 && round > maxRounds {
+			return fmt.Errorf("已达到最大工具调用轮数（%d），任务尚未完成。可在设置中将最大工具调用轮数设为 0（不限制）或调大上限，也可继续发送消息让模型接着处理。", maxRounds)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		msgs := trimMessages(prepareMessages(s.Messages), env.Config.ContextCharBudget)
 		system := buildSystemPrompt(env)
+		msgs := trimMessagesTokens(prepareMessages(s.Messages), inputTokenBudget(env.Config, system, specs))
 		emit(Event{Type: "status", Text: fmt.Sprintf("正在请求模型（第 %d 轮）…", round)})
 
 		resp, err := StreamChat(ctx, env.Config, system, msgs, specs, StreamCallbacks{
@@ -327,7 +327,6 @@ func (a *App) runAgent(ctx context.Context, s *Session, env *RunEnv, emit func(E
 			})
 		}
 	}
-	return fmt.Errorf("已达到最大工具调用轮数（%d），任务尚未完成。可在设置中调大上限，或继续发送消息让模型接着处理。", maxRounds)
 }
 
 // prepareMessages 清洗历史消息：丢弃孤立/空的条目，并为中断的工具调用补齐结果，避免接口报错。
@@ -404,6 +403,51 @@ func msgChars(m ChatMessage) int {
 	return n
 }
 
+// estimateTokens 用保守规则估算文本 tokens：中日韩文字/全角字符约 1 字符 1 token，
+// 其余字符约 3~4 字符 1 token（略高估以避免超过模型上下文窗口）。
+func estimateTokens(s string) int {
+	tenths := 0
+	for _, r := range s {
+		if r >= 0x2E80 {
+			tenths += 10
+		} else {
+			tenths += 3
+		}
+	}
+	return (tenths + 9) / 10
+}
+
+func msgTokens(m ChatMessage) int {
+	n := estimateTokens(m.Content) + 8
+	for _, tc := range m.ToolCalls {
+		n += estimateTokens(tc.Name) + estimateTokens(tc.Arguments) + 8
+	}
+	return n
+}
+
+// inputTokenBudget 根据模型上下文窗口、最大输出以及系统提示/工具定义预留计算可用输入预算。
+func inputTokenBudget(cfg Config, system string, specs []ToolSpec) int {
+	window := cfg.ContextWindow
+	if window <= 0 {
+		window = fallbackModelDefaults.ContextWindow
+	}
+	maxOut := cfg.MaxTokens
+	if maxOut <= 0 {
+		maxOut = fallbackModelDefaults.MaxOutputTokens
+	}
+	reserved := estimateTokens(system) + 512
+	if len(specs) > 0 {
+		if b, err := json.Marshal(specs); err == nil {
+			reserved += estimateTokens(string(b))
+		}
+	}
+	budget := window - maxOut - reserved
+	if budget < 1024 {
+		budget = 1024
+	}
+	return budget
+}
+
 func totalChars(msgs []ChatMessage) int {
 	n := 0
 	for _, m := range msgs {
@@ -412,12 +456,28 @@ func totalChars(msgs []ChatMessage) int {
 	return n
 }
 
-// trimMessages 按字符预算保留最近若干轮完整对话（从真实 user 消息边界开始）。
+// trimMessages 按字符预算保留最近若干轮完整对话（旧接口，供兼容/测试使用）。
 func trimMessages(msgs []ChatMessage, budget int) []ChatMessage {
+	return trimMessagesBy(msgs, budget, msgChars)
+}
+
+// trimMessagesTokens 按估算 tokens 预算保留最近若干轮完整对话。
+func trimMessagesTokens(msgs []ChatMessage, budget int) []ChatMessage {
+	return trimMessagesBy(msgs, budget, msgTokens)
+}
+
+func trimMessagesBy(msgs []ChatMessage, budget int, weight func(ChatMessage) int) []ChatMessage {
 	if budget <= 0 {
 		budget = 100000
 	}
-	if totalChars(msgs) <= budget {
+	sum := func(list []ChatMessage) int {
+		n := 0
+		for _, m := range list {
+			n += weight(m)
+		}
+		return n
+	}
+	if sum(msgs) <= budget {
 		return msgs
 	}
 	var userIdx []int
@@ -432,7 +492,7 @@ func trimMessages(msgs []ChatMessage, budget int) []ChatMessage {
 	n := len(msgs)
 	suffix := make([]int, n+1)
 	for i := n - 1; i >= 0; i-- {
-		suffix[i] = suffix[i+1] + msgChars(msgs[i])
+		suffix[i] = suffix[i+1] + weight(msgs[i])
 	}
 	chosen := userIdx[len(userIdx)-1]
 	for _, idx := range userIdx {
@@ -443,9 +503,9 @@ func trimMessages(msgs []ChatMessage, budget int) []ChatMessage {
 	}
 	trimmed := append([]ChatMessage(nil), msgs[chosen:]...)
 	// 单轮内工具输出过多时，从最早的工具结果开始压缩
-	if totalChars(trimmed) > budget {
+	if sum(trimmed) > budget {
 		for i := range trimmed {
-			if totalChars(trimmed) <= budget {
+			if sum(trimmed) <= budget {
 				break
 			}
 			if trimmed[i].Role == "tool" && len(trimmed[i].Content) > 2000 {
