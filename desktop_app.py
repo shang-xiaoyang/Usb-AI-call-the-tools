@@ -16,14 +16,17 @@
   4   本地服务启动失败
 """
 
+import base64
 import glob
 import json
+import mimetypes
 import os
 import re
 import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 EXIT_NO_GUI = 3
@@ -171,23 +174,216 @@ def read_theme(home):
         return "dark"
 
 
-def system_font_info():
-    """读取系统 GTK 字体族与字号，换算成界面根字号（像素）。
+def _env_scale(name):
+    """读取缩放比例环境变量，支持 1.5 或 150% 写法；auto/非法值返回 None。"""
+    raw = os.environ.get(name)
+    if raw is None:
+        return None
+    raw = raw.strip()
+    if not raw or raw.lower() == "auto":
+        return None
+    try:
+        if raw.endswith("%"):
+            val = float(raw[:-1]) / 100.0
+        else:
+            val = float(raw)
+        if 0.4 <= val <= 4.0:
+            return val
+    except Exception:
+        pass
+    return None
 
-    以系统默认 10pt / 96dpi 对应 16px 根字号为基准，按比例缩放整个界面：
-      - 系统字体调大/调小，界面文字与间距按 rem 同步缩放；
-      - 同时把系统字体族注入界面，优先使用系统字体。
-    """
-    family = ""
-    pt = 10.0
-    dpi = 96.0
-    have_dpi = False
+
+def _gsettings_unpack(schema, key):
+    """读取 GSettings 值（不存在或读取失败返回 None）。"""
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        src = Gio.SettingsSchemaSource.get_default()
+        if src is None or src.lookup(schema, True) is None:
+            return None
+        settings = Gio.Settings.new(schema)
+        variant = settings.get_value(key)
+        if variant is None:
+            return None
+        return variant.unpack()
+    except Exception:
+        return None
+
+
+def _gsettings_number(schema, key):
+    try:
+        val = _gsettings_unpack(schema, key)
+        if val is None or isinstance(val, bool):
+            return None
+        return float(val)
+    except Exception:
+        return None
+
+
+def _gtk_xft_dpi():
+    """读取 GTK 的 Xft DPI（96 为默认值）。"""
     try:
         import gi
 
         gi.require_version("Gtk", "3.0")
-        gi.require_version("Gdk", "3.0")
-        from gi.repository import Gdk, Gtk
+        from gi.repository import Gtk
+
+        st = Gtk.Settings.get_default()
+        if st is not None:
+            raw = st.get_property("gtk-xft-dpi")
+            if raw and raw > 0:
+                dpi = float(raw) / 1024.0
+                if 48.0 <= dpi <= 384.0:
+                    return dpi
+    except Exception:
+        pass
+    return None
+
+
+def _kylin_wlcom_scale(Gdk=None):
+    """读取 UKUI/Kylin Wayland 合成器保存的输出缩放比例（含 125/150/175%）。"""
+    try:
+        path = os.path.join(os.path.expanduser("~"), ".config", "kylin-wlcom", "config.json")
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        outputs = data.get("outputs") or {}
+        entries = []
+        for item in outputs.values():
+            if not isinstance(item, dict) or not item.get("enabled", True):
+                continue
+            try:
+                sc = float(item.get("scale", 0))
+            except Exception:
+                continue
+            if 0.5 <= sc <= 4.0:
+                entries.append((item, sc))
+        if not entries:
+            return None
+        # 尽量匹配主屏物理分辨率；匹配不到时取最大输出缩放
+        if Gdk is not None:
+            try:
+                display = Gdk.Display.get_default()
+                if display is not None and display.get_n_monitors() > 0:
+                    mon = display.get_monitor(0)
+                    geom = mon.get_geometry()
+                    scale = float(mon.get_scale_factor() or 1.0)
+                    phys_w = int(round(geom.width * scale))
+                    phys_h = int(round(geom.height * scale))
+                    matches = []
+                    for item, sc in entries:
+                        try:
+                            if int(item.get("width") or 0) == phys_w and int(item.get("height") or 0) == phys_h:
+                                matches.append(sc)
+                        except Exception:
+                            pass
+                    if matches:
+                        return max(matches)
+            except Exception:
+                pass
+        return max(sc for _, sc in entries)
+    except Exception:
+        return None
+
+
+def _text_scaling_factor():
+    """系统字体缩放（显示缩放由页面缩放单独处理，避免重复放大）。"""
+    for schema, key in (
+        ("org.gnome.desktop.interface", "text-scaling-factor"),
+        ("org.mate.interface", "text-scaling-factor"),
+        ("org.cinnamon.desktop.interface", "text-scaling-factor"),
+    ):
+        val = _gsettings_number(schema, key)
+        if val is not None and 0.5 <= val <= 3.0:
+            return val
+    return 1.0
+
+
+def system_ui_scale(device_scale=1.0, Gdk=None):
+    """读取 Linux 桌面界面缩放比例（支持 UKUI/Kylin 等桌面的 125/150/175% 分数缩放）。
+
+    返回值是相对 100% 的系统界面缩放，例如 1.25 / 1.5 / 1.75 / 2.0。
+    页面最终缩放会再除以 GTK/WebKit 的设备缩放（device_scale），避免重复放大。
+    """
+    override = _env_scale("USB_AI_AGENT_UI_SCALE")
+    if override is not None:
+        return override
+    gdk_env = _env_scale("GDK_SCALE")
+    if gdk_env is not None:
+        return gdk_env
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
+    # UKUI/Kylin 的 XSETTINGS 缩放因子是浮点数，能准确反映 125/150/175/200%
+    ukui = _gsettings_number("org.ukui.SettingsDaemon.plugins.xsettings", "scaling-factor")
+    if ukui is not None and 0.5 <= ukui <= 4.0:
+        active = _gsettings_unpack("org.ukui.SettingsDaemon.plugins.xsettings", "active")
+        if active is not False and ("UKUI" in desktop or "KYLIN" in desktop or abs(ukui - 1.0) > 0.001):
+            return ukui
+    wlcom = _kylin_wlcom_scale(Gdk)
+    if wlcom is not None:
+        return wlcom
+    for schema, key in (
+        ("org.gnome.desktop.interface", "scaling-factor"),
+        ("org.mate.interface", "window-scaling-factor"),
+    ):
+        val = _gsettings_number(schema, key)
+        if val is not None and 0.5 <= val <= 4.0:
+            return val
+    dpi = _gtk_xft_dpi()
+    if dpi:
+        dpi_ratio = dpi / 96.0
+        if 0.75 <= dpi_ratio <= 4.0 and abs(dpi_ratio - 1.0) > 0.02:
+            return dpi_ratio
+    if device_scale and device_scale > 0:
+        return max(0.5, min(float(device_scale), 4.0))
+    return 1.0
+
+
+def compute_page_zoom(ui_scale, device_scale):
+    """计算补偿分数缩放所需的 WebView 页面缩放（与 WebKit 设备缩放相乘=系统缩放）。"""
+    try:
+        dscale = float(device_scale or 1.0)
+        if dscale <= 0:
+            dscale = 1.0
+        zoom = float(ui_scale or 1.0) / dscale
+        return round(max(0.4, min(zoom, 3.0)), 4)
+    except Exception:
+        return 1.0
+
+
+def device_scale_for_webview(webview, Gdk=None):
+    try:
+        val = float(webview.get_scale_factor() or 0)
+        if val > 0:
+            return val
+    except Exception:
+        pass
+    if Gdk is not None:
+        try:
+            display = Gdk.Display.get_default()
+            if display is not None and display.get_n_monitors() > 0:
+                return max(1.0, float(display.get_monitor(0).get_scale_factor() or 1.0))
+        except Exception:
+            pass
+    return 1.0
+
+
+def system_font_info():
+    """读取系统 GTK 字体族与字号，换算成界面根字号（CSS 像素）。
+
+    只处理系统字体族、字号与辅助功能字体缩放；显示缩放/DPI 缩放统一由
+    WebView 页面缩放处理，从而让文字、图标、边距、侧边栏等所有 px/rem 尺寸
+    一起跟随 Linux 系统界面缩放，且不会与 GTK/WebKit 的设备缩放重复放大。
+    """
+    family = ""
+    pt = 10.0
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
 
         st = Gtk.Settings.get_default()
         if st is not None:
@@ -198,23 +394,11 @@ def system_font_info():
                 pt = float(m.group(2))
             elif raw:
                 family = raw.strip('"')
-            xft = st.get_property("gtk-xft-dpi")
-            if xft and xft > 0:
-                d = float(xft) / 1024.0
-                if 48.0 <= d <= 384.0:
-                    dpi = d
-                    have_dpi = True
-        if not have_dpi:
-            screen = Gdk.Screen.get_default()
-            if screen is not None:
-                res = screen.get_resolution()
-                if res and 48.0 <= float(res) <= 384.0:
-                    dpi = float(res)
     except Exception:
         pass
     pt = max(6.0, min(pt, 32.0))
-    root_px = 1.6 * pt * (dpi / 96.0)
-    root_px = max(12.0, min(root_px, 36.0))
+    root_px = 1.6 * pt * _text_scaling_factor()
+    root_px = max(12.0, min(root_px, 48.0))
     return family, round(root_px, 2)
 
 
@@ -238,11 +422,265 @@ def software_effect_script():
     )
 
 
-def attach_font_sync(webview, WebKit2, Gtk):
-    """把系统字体/字号注入 WebView，并在系统字体设置变化时实时刷新。"""
-    refresh = lambda *_args: None
+# 与前端/后端附件限制保持一致，用于桌面窗口原生剪贴板读取前的快速筛选
+_CLIPBOARD_MIME_BY_EXT = {
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
+    "txt": "text/plain", "md": "text/markdown", "markdown": "text/markdown", "log": "text/plain",
+    "json": "application/json", "yaml": "application/yaml", "yml": "application/yaml", "xml": "application/xml",
+    "csv": "text/csv", "tsv": "text/tab-separated-values", "ini": "text/plain", "conf": "text/plain", "cfg": "text/plain",
+    "sh": "text/x-shellscript", "bash": "text/x-shellscript", "zsh": "text/x-shellscript",
+    "py": "text/x-python", "js": "text/javascript", "ts": "text/typescript", "tsx": "text/typescript", "jsx": "text/javascript",
+    "go": "text/x-go", "java": "text/x-java-source", "c": "text/x-c", "h": "text/x-c", "cpp": "text/x-c++", "hpp": "text/x-c++",
+    "cs": "text/x-csharp", "php": "text/x-php", "rb": "text/x-ruby", "rs": "text/x-rust", "sql": "application/sql",
+    "html": "text/html", "htm": "text/html", "css": "text/css", "toml": "application/toml",
+    "properties": "text/plain", "env": "text/plain", "service": "text/plain", "desktop": "text/plain",
+}
+_CLIPBOARD_MAX_ATTACHMENTS = 5
+_CLIPBOARD_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+_CLIPBOARD_MAX_TEXT_BYTES = 1 * 1024 * 1024
+_CLIPBOARD_MAX_TOTAL_BYTES = 20 * 1024 * 1024
+
+
+def _clipboard_attachment_info(name):
+    """按扩展名/MIME 判断剪贴板文件类型；返回 (mime, kind) 或 (None, None)。"""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    mime = _CLIPBOARD_MIME_BY_EXT.get(ext)
+    if not mime:
+        guessed, _ = mimetypes.guess_type(name)
+        if guessed:
+            mime = guessed.lower().split(";")[0]
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if mime in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+        return mime, "image"
+    if mime and (mime.startswith("text/") or mime in (
+        "application/json", "application/xml", "application/yaml", "application/x-yaml",
+        "application/toml", "application/sql", "application/javascript", "application/x-sh",
+    )):
+        return mime, "text"
+    return None, None
+
+
+def _uri_to_local_path(uri):
+    if not isinstance(uri, str):
+        return None
+    uri = uri.strip()
+    if not uri or uri.startswith("#"):
+        return None
     try:
-        font_script = font_css_script(*system_font_info())
+        parsed = urllib.parse.urlsplit(uri)
+    except Exception:
+        return None
+    if parsed.scheme == "file":
+        if parsed.netloc not in ("", "localhost"):
+            return None
+        try:
+            return urllib.request.url2pathname(parsed.path)
+        except Exception:
+            return None
+    if not parsed.scheme and uri.startswith("/"):
+        return urllib.parse.unquote(uri)
+    return None
+
+
+def _clipboard_file_entry(path):
+    """读取本地剪贴板文件并生成可注入网页的附件条目。"""
+    name = os.path.basename(path.rstrip("/")) or "文件"
+    if not os.path.isfile(path):
+        return None, "暂不支持粘贴文件夹或非本地文件「%s」" % name
+    mime, kind = _clipboard_attachment_info(name)
+    if not kind:
+        return None, "暂不支持文件「%s」（仅支持常见图片和文本/日志/代码文件）" % name
+    limit = _CLIPBOARD_MAX_IMAGE_BYTES if kind == "image" else _CLIPBOARD_MAX_TEXT_BYTES
+    try:
+        size = os.path.getsize(path)
+    except Exception:
+        return None, "无法读取文件「%s」" % name
+    if size == 0:
+        return None, "文件「%s」是空文件" % name
+    if size > limit:
+        if kind == "image":
+            return None, "图片「%s」超过 8MB 大小限制" % name
+        return None, "文本文件「%s」超过 1MB 大小限制" % name
+    try:
+        with open(path, "rb") as f:
+            data = f.read(limit + 1)
+    except Exception:
+        return None, "读取文件「%s」失败" % name
+    if len(data) > limit:
+        return None, "文件「%s」超过大小限制" % name
+    b64 = base64.b64encode(data).decode("ascii")
+    return {
+        "name": name,
+        "mime": mime,
+        "size": len(data),
+        "dataUrl": "data:%s;base64,%s" % (mime, b64),
+    }, None
+
+
+def _encode_clipboard_image(pixbuf):
+    """把剪贴板图片（GdkPixbuf）编码为 PNG；过大时尝试 JPEG/缩放至 8MB 以内。"""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+
+    def encode_image(pb, fmt, keys, vals, ext, mime):
+        try:
+            ok, buf = pb.save_to_bufferv(fmt, keys, vals)
+            if not ok or not buf:
+                return None
+            raw = bytes(buf)
+            if len(raw) > _CLIPBOARD_MAX_IMAGE_BYTES:
+                return None
+            return {
+                "name": "剪贴板图片-%s.%s" % (stamp, ext),
+                "mime": mime,
+                "size": len(raw),
+                "dataUrl": "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii")),
+            }
+        except Exception:
+            return None
+
+    pb = pixbuf
+    for _attempt in range(5):
+        entry = encode_image(pb, "png", [], [], "png", "image/png")
+        if entry is not None:
+            return entry, None
+        entry = encode_image(pb, "jpeg", ["quality"], ["90"], "jpg", "image/jpeg")
+        if entry is not None:
+            return entry, None
+        try:
+            w, h = pb.get_width(), pb.get_height()
+            if w <= 16 or h <= 16:
+                break
+            import gi
+
+            gi.require_version("GdkPixbuf", "2.0")
+            from gi.repository import GdkPixbuf
+
+            nw = max(1, int(round(w * 0.75)))
+            nh = max(1, int(round(h * 0.75)))
+            pb = pb.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
+            if pb is None:
+                break
+        except Exception:
+            break
+    return None, "剪贴板图片过大或无法编码（最大 8MB）"
+
+
+def _clipboard_payload_from_clipboard(clipboard):
+    """读取剪贴板：优先本地文件列表（文件管理器复制），其次图片数据（截图复制）。
+
+    返回 (payload_dict_or_None, handled)。只有确认剪贴板包含文件或图片时才
+    handled=True，普通文本粘贴仍交给 WebView 默认处理。
+    """
+    errors = []
+    try:
+        has_uris = bool(clipboard.wait_is_uris_available())
+    except Exception:
+        has_uris = False
+    if has_uris:
+        try:
+            uris = list(clipboard.wait_for_uris() or [])
+        except Exception:
+            uris = []
+        if uris:
+            files = []
+            total = 0
+            local_uri_seen = False
+            for uri in uris:
+                path = _uri_to_local_path(uri)
+                if not path:
+                    continue
+                local_uri_seen = True
+                if len(files) >= _CLIPBOARD_MAX_ATTACHMENTS:
+                    errors.append("一次最多添加 %d 个附件" % _CLIPBOARD_MAX_ATTACHMENTS)
+                    break
+                entry, err = _clipboard_file_entry(path)
+                if err:
+                    errors.append(err)
+                    continue
+                if total + entry["size"] > _CLIPBOARD_MAX_TOTAL_BYTES:
+                    errors.append("附件总大小超过限制（最大 20MB）")
+                    break
+                total += entry["size"]
+                files.append(entry)
+            if local_uri_seen:
+                if not files and not errors:
+                    errors.append("剪贴板中的文件无法读取")
+                return {"files": files, "errors": errors}, True
+            # 只有 http(s) 等非本地 URI 时继续尝试图片剪贴板，否则交给网页默认粘贴
+
+    try:
+        has_image = bool(clipboard.wait_is_image_available())
+    except Exception:
+        has_image = False
+    if has_image:
+        try:
+            pixbuf = clipboard.wait_for_image()
+        except Exception:
+            pixbuf = None
+        if pixbuf is not None:
+            entry, err = _encode_clipboard_image(pixbuf)
+            if entry is not None:
+                return {"files": [entry], "errors": []}, True
+            if err:
+                errors.append(err)
+        else:
+            errors.append("读取剪贴板图片失败")
+        return {"files": [], "errors": errors}, True
+    return None, False
+
+
+def _eval_webview_js(webview, script):
+    def on_done(w, res, *_cbargs):
+        try:
+            if hasattr(w, "evaluate_javascript_finish"):
+                w.evaluate_javascript_finish(res)
+            elif hasattr(w, "run_javascript_finish"):
+                w.run_javascript_finish(res)
+        except Exception:
+            pass
+
+    try:
+        if hasattr(webview, "evaluate_javascript"):
+            webview.evaluate_javascript(script, -1, None, None, None, on_done)
+        else:
+            webview.run_javascript(script, None, on_done, None)
+        return True
+    except Exception:
+        return False
+
+
+def _send_clipboard_payload(webview, payload):
+    script = "window.__usbAgentAddClipboardFiles && window.__usbAgentAddClipboardFiles(%s);" % (
+        json.dumps(payload, ensure_ascii=True)
+    )
+    return _eval_webview_js(webview, script)
+
+
+def attach_font_sync(webview, WebKit2, Gtk, Gdk=None, window=None):
+    """把系统字体/字号与界面缩放注入 WebView，并在系统设置变化时实时刷新。"""
+    applied = {"zoom": None, "ui_scale": None, "device_scale": None, "root_px": None}
+
+    def current_metrics():
+        family, root_px = system_font_info()
+        dscale = device_scale_for_webview(webview, Gdk)
+        uscale = system_ui_scale(dscale, Gdk)
+        zoom = compute_page_zoom(uscale, dscale)
+        return family, root_px, uscale, dscale, zoom
+
+    def apply_zoom(zoom):
+        try:
+            webview.set_zoom_level(zoom)
+        except Exception:
+            pass
+
+    try:
+        family, root_px, uscale, dscale, zoom = current_metrics()
+        apply_zoom(zoom)
+        applied.update({"zoom": zoom, "ui_scale": uscale, "device_scale": dscale, "root_px": root_px})
+        log("界面缩放：系统 %.2fx，GTK %.2fx，页面缩放 %.3gx（根字号 %.1fpx）" % (
+            uscale, dscale, zoom, root_px))
+        font_script = font_css_script(family, root_px)
         ucm = webview.get_user_content_manager()
         ucm.add_script(
             WebKit2.UserScript.new(
@@ -254,11 +692,28 @@ def attach_font_sync(webview, WebKit2, Gtk):
             )
         )
     except Exception as exc:
-        log("注入系统字体设置失败：%s" % exc)
+        log("注入系统字体/缩放设置失败：%s" % exc)
 
     def refresh_font_vars(*_args):
         try:
-            script = font_css_script(*system_font_info())
+            prev_zoom = applied.get("zoom")
+            family, root_px, uscale, dscale, zoom = current_metrics()
+            apply_zoom(zoom)
+            if (
+                window is not None
+                and prev_zoom
+                and abs(float(prev_zoom) - float(zoom)) > 0.001
+            ):
+                try:
+                    cw, ch = window.get_size()
+                    if cw > 0 and ch > 0:
+                        ratio = float(zoom) / float(prev_zoom)
+                        nw = max(320, int(round(cw * ratio)))
+                        nh = max(240, int(round(ch * ratio)))
+                        window.resize(nw, nh)
+                except Exception:
+                    pass
+            script = font_css_script(family, root_px)
 
             def on_done(w, res, *_cbargs):
                 try:
@@ -273,6 +728,16 @@ def attach_font_sync(webview, WebKit2, Gtk):
                 webview.evaluate_javascript(script, -1, None, None, None, on_done)
             else:
                 webview.run_javascript(script, None, on_done, None)
+            changed = (
+                applied.get("zoom") != zoom
+                or applied.get("ui_scale") != uscale
+                or applied.get("device_scale") != dscale
+                or applied.get("root_px") != root_px
+            )
+            applied.update({"zoom": zoom, "ui_scale": uscale, "device_scale": dscale, "root_px": root_px})
+            if changed:
+                log("界面缩放已更新：系统 %.2fx，GTK %.2fx，页面缩放 %.3gx（根字号 %.1fpx）" % (
+                    uscale, dscale, zoom, root_px))
         except Exception:
             pass
 
@@ -281,6 +746,48 @@ def attach_font_sync(webview, WebKit2, Gtk):
         if gtk_settings is not None:
             gtk_settings.connect("notify::gtk-font-name", refresh_font_vars)
             gtk_settings.connect("notify::gtk-xft-dpi", refresh_font_vars)
+    except Exception:
+        pass
+
+    # 监听 UKUI/GNOME/MATE 的缩放与字体设置变化，实时刷新页面缩放
+    gio_keepalive = []
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        src = Gio.SettingsSchemaSource.get_default()
+        for schema, keys in (
+            ("org.ukui.SettingsDaemon.plugins.xsettings", ("scaling-factor", "active")),
+            ("org.ukui.style", ("system-font", "system-font-size")),
+            ("org.gnome.desktop.interface", ("scaling-factor", "text-scaling-factor", "font-name")),
+            ("org.mate.interface", ("window-scaling-factor", "font-name")),
+        ):
+            if src is None or src.lookup(schema, True) is None:
+                continue
+            try:
+                settings = Gio.Settings.new(schema)
+                for key in keys:
+                    try:
+                        settings.connect("changed::" + key, refresh_font_vars)
+                    except Exception:
+                        pass
+                gio_keepalive.append(settings)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    try:
+        if Gdk is not None:
+            screen = Gdk.Screen.get_default()
+            if screen is not None:
+                screen.connect("monitors-changed", refresh_font_vars)
+    except Exception:
+        pass
+    try:
+        webview.connect("notify::scale-factor", refresh_font_vars)
     except Exception:
         pass
     return refresh_font_vars
@@ -782,9 +1289,25 @@ def main():
     theme = read_theme(opts["home"])
     bg_hex = "#f3f6fa" if theme == "light" else "#0b1015"
 
+    # 按系统界面缩放补偿窗口逻辑尺寸：页面缩放变化时保持相同 CSS 布局宽度，
+    # 同时窗口物理尺寸跟随系统缩放（兼容 125/150/175% 分数缩放）。
+    try:
+        display = Gdk.Display.get_default()
+        mon = display.get_monitor(0) if display is not None and display.get_n_monitors() > 0 else None
+        init_dscale = float(mon.get_scale_factor() or 1.0) if mon is not None else 1.0
+    except Exception:
+        init_dscale = 1.0
+    init_ui_scale = system_ui_scale(init_dscale, Gdk)
+    init_zoom = compute_page_zoom(init_ui_scale, init_dscale)
+    base_w, base_h = opts["size"]
+    win_w = max(360, int(round(base_w * init_zoom)))
+    win_h = max(280, int(round(base_h * init_zoom)))
     win = Gtk.Window(title=APP_NAME)
-    win.set_default_size(opts["size"][0], opts["size"][1])
-    win.set_size_request(640, 480)
+    win.set_default_size(win_w, win_h)
+    win.set_size_request(
+        max(320, int(round(640 * init_zoom))),
+        max(240, int(round(480 * init_zoom))),
+    )
     win.set_position(Gtk.WindowPosition.CENTER)
 
     icon_path = os.path.join(SCRIPT_DIR, "app", "icon.png")
@@ -822,8 +1345,8 @@ def main():
         pass
 
     webview = WebKit2.WebView()
-    # 在页面渲染前注入系统字体/字号变量，避免启动时文字大小跳变
-    refresh_font_vars = attach_font_sync(webview, WebKit2, Gtk)
+    # 在页面渲染前注入系统字体/字号变量与界面缩放，避免启动时文字大小跳变
+    refresh_font_vars = attach_font_sync(webview, WebKit2, Gtk, Gdk, window=win)
     if not RENDER_GPU:
         try:
             ucm = webview.get_user_content_manager()
@@ -957,6 +1480,25 @@ def main():
             key = event.keyval
             ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
             shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+            alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            # 桌面窗口内 Ctrl+V：若剪贴板是截图图片或文件管理器复制的文件，
+            # 由原生 GTK 读取并注入前端附件栏；普通文本仍走 WebView 默认粘贴。
+            if ctrl and not alt and key in (Gdk.KEY_v, Gdk.KEY_V):
+                now = time.time()
+                if now - state.get("last_clipboard_paste", 0.0) < 0.25:
+                    return True
+                try:
+                    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                    payload, handled = _clipboard_payload_from_clipboard(clipboard)
+                except Exception:
+                    payload, handled = None, False
+                if handled:
+                    state["last_clipboard_paste"] = now
+                    if payload:
+                        _send_clipboard_payload(webview, payload)
+                        if payload.get("files"):
+                            log("已从剪贴板导入 %d 个附件" % len(payload.get("files") or []))
+                    return True
             if key == Gdk.KEY_F5 or (ctrl and key == Gdk.KEY_r):
                 webview.reload()
                 return True

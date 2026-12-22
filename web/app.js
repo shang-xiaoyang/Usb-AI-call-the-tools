@@ -186,6 +186,91 @@
     });
   }
 
+  function extractClipboardFiles(dt) {
+    if (!dt) return [];
+    const files = [];
+    const push = (f) => {
+      if (f && typeof f.size === 'number' && f.size > 0 && files.indexOf(f) === -1) files.push(f);
+    };
+    try {
+      if (dt.files && dt.files.length) {
+        for (let i = 0; i < dt.files.length; i++) push(dt.files[i]);
+      } else if (dt.items) {
+        for (let i = 0; i < dt.items.length; i++) {
+          const item = dt.items[i];
+          if (!item) continue;
+          if (item.kind === 'file' || (item.type && String(item.type).indexOf('image/') === 0)) {
+            try {
+              const f = item.getAsFile && item.getAsFile();
+              push(f);
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+    return files;
+  }
+
+  function addClipboardEncoded(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const files = Array.isArray(payload.files) ? payload.files : [];
+    const errors = Array.isArray(payload.errors) ? payload.errors : [];
+    for (const err of errors) if (err) toast(String(err), 'error');
+    let added = 0;
+    let total = state.attachments.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+    for (const item of files) {
+      if (!item) continue;
+      if (state.attachments.length >= MAX_ATTACHMENTS) {
+        toast(`一次最多添加 ${MAX_ATTACHMENTS} 个附件`, 'error');
+        break;
+      }
+      try {
+        let dataUrl = String(item.dataUrl || '');
+        if (!dataUrl && item.data) {
+          const mime = String(item.mime || 'application/octet-stream').toLowerCase();
+          dataUrl = 'data:' + mime + ';base64,' + String(item.data);
+        }
+        if (dataUrl.indexOf('data:') !== 0) throw new Error('剪贴板附件数据无效');
+        const comma = dataUrl.indexOf(',');
+        if (comma < 5) throw new Error('剪贴板附件数据无效');
+        const headerMime = dataUrl.slice(5, comma).split(';')[0].toLowerCase();
+        const name = String(item.name || '剪贴板附件');
+        let mime = String(item.mime || headerMime || '').toLowerCase().split(';')[0];
+        if (!mime) mime = headerMime;
+        const data = dataUrl.slice(comma + 1);
+        let size = Number(item.size);
+        if (!Number.isFinite(size) || size <= 0) {
+          size = Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0));
+        }
+        size = Math.max(0, size);
+        const info = classifyLocalFile({ name: name, type: mime, size: size });
+        if (total + size > MAX_ATTACHMENT_TOTAL_BYTES) {
+          toast('附件总大小不能超过 20MB', 'error');
+          break;
+        }
+        state.attachments.push({
+          localId: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+          name: name,
+          mime: info.mime,
+          size: size,
+          kind: info.kind,
+          data: data,
+          dataUrl: dataUrl,
+        });
+        total += size;
+        added += 1;
+      } catch (e) {
+        toast((e && e.message) || '添加剪贴板附件失败', 'error');
+      }
+    }
+    if (added > 0) {
+      renderAttachmentBar();
+      toast(added === 1 ? '已从剪贴板添加附件' : `已从剪贴板添加 ${added} 个附件`);
+    }
+  }
+
+  window.__usbAgentAddClipboardFiles = addClipboardEncoded;
+
   function renderAttachmentBar() {
     const bar = $('attachmentBar');
     if (!bar) return;
@@ -3064,24 +3149,16 @@
     bindDropZone(dropZone);
     bindDropZone($('messages'));
     document.addEventListener('dragend', () => { if (dropZone) dropZone.classList.remove('drag-over'); });
-    input.addEventListener('paste', (e) => {
-      const dt = e.clipboardData;
-      if (!dt) return;
-      let files = [];
-      if (dt.files && dt.files.length) {
-        files = Array.prototype.slice.call(dt.files);
-      } else if (dt.items) {
-        for (const item of Array.prototype.slice.call(dt.items)) {
-          if (item && item.kind === 'file') {
-            const f = item.getAsFile && item.getAsFile();
-            if (f) files.push(f);
-          }
+    document.addEventListener('paste', (e) => {
+      try {
+        const settingsModal = $('settingsModal');
+        if (settingsModal && !settingsModal.hidden) return;
+        const files = extractClipboardFiles(e.clipboardData);
+        if (files.length) {
+          e.preventDefault();
+          addFiles(files);
         }
-      }
-      if (files.length) {
-        e.preventDefault();
-        addFiles(files);
-      }
+      } catch (_) {}
     });
 
     $('modeSelect').addEventListener('change', async () => {

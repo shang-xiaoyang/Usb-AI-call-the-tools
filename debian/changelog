@@ -1,3 +1,21 @@
+usb-ai-agent (0.1.5-10) unstable; urgency=medium
+
+  * Adapt desktop window UI scaling to Linux system interface scaling:
+    read UKUI/Kylin xsettings scaling-factor and kylin-wlcom output scale
+    (including 125%/150%/175% fractional scaling), plus GNOME/MATE scaling
+    and Xft DPI fallbacks; compensate with WebKit page zoom and window logical
+    size so all text/icons/padding/layout scale consistently without double
+    scaling; refresh live when system scale/font settings change, with
+    USB_AI_AGENT_UI_SCALE override.
+  * Support pasting clipboard images and copied files directly with Ctrl+V:
+    the desktop GTK window reads clipboard file URIs (GNOME/Nautilus/Peony
+    style) and clipboard image data (screenshots / copied images), validates
+    type and size limits and injects them into chat attachments; the web paste
+    handler also accepts image/file clipboard blobs anywhere outside the
+    settings dialog.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 17:55:00 +0800
+
 usb-ai-agent (0.1.5-9) unstable; urgency=medium
 
   * Allow sending new messages while an answer/task is running: pressing
