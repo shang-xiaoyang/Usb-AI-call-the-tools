@@ -64,7 +64,7 @@ func (a *App) reportsDir() string  { return filepath.Join(a.home, "data", "repor
 func (a *App) auditPath() string   { return filepath.Join(a.home, "data", "audit.log") }
 
 func (a *App) ensureDataDirs() error {
-	for _, d := range []string{a.sessionsDir(), a.reportsDir()} {
+	for _, d := range []string{a.sessionsDir(), a.reportsDir(), a.attachmentsDir()} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
@@ -293,6 +293,9 @@ func (a *App) renameSession(id, title string) (*Session, error) {
 func (a *App) deleteSession(id string) error {
 	if !sessionIDRe.MatchString(id) {
 		return errors.New("非法的会话 ID")
+	}
+	if s, err := a.loadSession(id); err == nil {
+		a.cleanupSessionAttachments(s.Messages)
 	}
 	return os.Remove(filepath.Join(a.sessionsDir(), id+".jsonl"))
 }

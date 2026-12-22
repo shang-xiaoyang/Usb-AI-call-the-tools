@@ -79,15 +79,15 @@
 
 ### 平台预编译二进制与五架构说明
 
-Go 官方工具链不包含申威 `sw_64` 后端。`prebuilt/` 中 amd64 / arm64 / loong64 / mips64el / sw64 五个架构均已从平台导出的 0.1.5-7 `.deb` 中提取最新二进制替换（含多模型管理、会话/消息编辑、工具轮数不限制等改动）：
+Go 官方工具链不包含申威 `sw_64` 后端。`prebuilt/` 中 amd64 / arm64 / loong64 / sw64 已从平台导出的 0.1.5-8 `.deb` 中提取最新二进制替换（含多会话后台并行、图片/文件附件、模型思考强度、窗口图标修复等改动）；mips64el 本轮暂保留 0.1.5-7 平台产物，待平台导出 0.1.5-8 `.deb` 后再更新：
 
 | 文件 | 目标架构 | Go 版本 | 来源 |
 |---|---|---|---|
-| `prebuilt/usb-ai-agent-linux-amd64` | x86_64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-7） |
-| `prebuilt/usb-ai-agent-linux-arm64` | aarch64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-7） |
-| `prebuilt/usb-ai-agent-linux-loong64` | loongarch64 | go1.15.6 | 平台 `.deb` 提取（0.1.5-7） |
-| `prebuilt/usb-ai-agent-linux-mips64el` | mips64el | go1.13.8 | 平台 `.deb` 提取（0.1.5-7） |
-| `prebuilt/usb-ai-agent-linux-sw64` | sw_64 | go1.18.7 sw1.0.0-SP.1 | 平台 `.deb` 提取（0.1.5-7） |
+| `prebuilt/usb-ai-agent-linux-amd64` | x86_64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-8） |
+| `prebuilt/usb-ai-agent-linux-arm64` | aarch64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-8） |
+| `prebuilt/usb-ai-agent-linux-loong64` | loongarch64 | go1.15.6 | 平台 `.deb` 提取（0.1.5-8） |
+| `prebuilt/usb-ai-agent-linux-mips64el` | mips64el | go1.13.8 | 平台 `.deb` 提取（0.1.5-7，本轮暂未重编） |
+| `prebuilt/usb-ai-agent-linux-sw64` | sw_64 | go1.18.7 sw1.0.0-SP.1 | 平台 `.deb` 提取（0.1.5-8） |
 
 - 5 个二进制均为 `CGO_ENABLED=0` 静态 ELF 可执行文件，版本号 0.1.5，不依赖目标系统动态库；校验值见 `prebuilt/SHA256SUMS`（在项目根目录执行 `sha256sum -c prebuilt/SHA256SUMS`）。
 - 默认 `./build.sh` 直接打包 `prebuilt/` 中的产物（优先于源码编译）；需要从源码重新编译时执行 `REBUILD_FROM_SOURCE=1 ./build.sh`，会编译 amd64 / arm64 / loong64 / mips64el 四个架构，sw64 仍使用预编译产物（也可用 `SW64_BIN=/path/to/usb-ai-agent-linux-sw64` 覆盖）。
@@ -425,6 +425,7 @@ python3 dev/mockllm.py --port 18080
 | `contextWindow` | 按模型默认（如 `128000`） | 模型上下文窗口（tokens，4000–2000000）；发送请求前按估算 tokens 裁剪历史消息，自动扣除 `maxTokens`、系统提示与工具定义预留 |
 | `maxTokens` | 按模型默认（如 `8192`） | 最大输出 tokens（256–65536）；Anthropic 与 OpenAI 兼容请求都会使用（OpenAI GPT-5 / o 系列自动改用 `max_completion_tokens`） |
 | `reasoningMode` | `collapsed` | 思考过程显示：`collapsed`（折叠，点击展开 / 收起）、`expanded`（默认展开）、`hidden`（隐藏） |
+| `reasoningEffort` | `default` | 模型思考强度：`default`（不附加参数）/ `low` / `medium` / `high` / `max`（最高）。OpenAI 兼容接口发送 `reasoning_effort`；Anthropic 接口启用 thinking（预算 1024 / 4096 / 8192 / 16384 tokens，受 `maxTokens` 限制）；模型不支持时请设为 `default` |
 | `models` | 由旧字段自动生成 | 可配置多个模型档案（`id` / `name` / `provider` / `apiFormat` / `baseUrl` / `model` / `apiKey` / `contextWindow` / `maxTokens`），设置弹窗中可并列管理，右上角模型菜单可快速切换 |
 | `activeModelId` | 第一个档案 | 当前激活模型档案的 ID；顶层的 `provider` / `baseUrl` / `model` / `apiKey` / `contextWindow` / `maxTokens` 始终与激活档案保持同步，兼容旧版配置、CLI 与现有接口 |
 
@@ -447,12 +448,15 @@ python3 dev/mockllm.py --port 18080
 - **思考过程显示**：每条回复的思考过程默认折叠，点击“思考过程”右侧的“展开 / 收起”可单独打开或关闭；设置弹窗“思考过程显示”可选择折叠显示（默认）、默认展开或隐藏思考过程，保存到 `config.json` 的 `reasoningMode`。
 - **模型默认参数**：设置弹窗新增“模型默认参数（上下文与输出）”区域，切换服务商 / 模型自动填入模型默认的上下文窗口（tokens）与最大输出（tokens），支持手动修改和“恢复模型默认”。
 - **多模型管理**：设置弹窗顶部以卡片并列展示已配置的多个模型，可添加、编辑、删除并设置当前模型；右上角模型徽标展开模型菜单可查看全部模型并一键切换当前使用模型。每个模型可配置独立的服务商、API 格式、Base URL、API Key、模型名称与上下文/输出参数。
-- **会话与消息操作**：左侧历史会话支持右键重命名、删除；用户消息支持右击或点击“编辑”后修改并重新发送（会从该消息处截断后续回复重新生成），也可一键复制消息内容。
+- **会话与消息操作**：左侧历史会话支持右键重命名、删除；用户消息支持右击或点击“编辑”后修改并重新发送（会从该消息处截断后续回复重新生成），也可一键复制消息内容。编辑消息会保留原消息的附件。
+- **图片与文件附件**：输入框左侧回形针可选择图片或文本文件，也支持拖拽到输入区/消息区、直接粘贴图片或文件；最多 5 个附件、总大小不超过 20MB。支持 PNG / JPG / GIF / WEBP 图片（单张 ≤ 8MB，通过 OpenAI `image_url` 或 Anthropic `image` 多模态块发送，需模型支持视觉）以及 UTF-8 文本/日志/配置/代码文件（单个 ≤ 1MB，内容随消息内联发送，超长会自动截断到约 120KB）；附件保存在 `data/attachments/`，会话历史可回看图片缩略图与文件卡片，删除会话会同步清理附件。
+- **模型思考强度**：右上角“思考”下拉框和设置弹窗均可选择 `默认 / 低 / 中 / 高 / 最高（Max）`，实时保存到 `config.json` 的 `reasoningEffort`；OpenAI 兼容接口发送 `reasoning_effort`，Anthropic 接口按强度启用 `thinking` 预算，`默认` 不附加参数以兼容不支持该能力的模型。
+- **多会话并行与后台运行**：发送第一条消息后当前会话会立即出现在左侧并高亮；任务执行中仍可点击“新对话”或切换到其他会话，原任务在后台继续运行，侧边栏显示“运行中”/“待确认”。切回后台会话可恢复实时输出并单独停止该会话任务；后台会话需要工具确认时会在侧边栏提示并弹窗提醒。
 - **数据目录快捷打开**：侧边栏底部数据目录区域支持右键“打开数据目录 / 报告目录 / U 盘根目录”，调用系统文件管理器打开对应目录（需要图形桌面）。
 - **工具调用轮数**：默认 0 表示不限制，模型可以持续调用工具直到完成任务或用户点击“停止”；高级设置中仍可填写正数上限（1–10000）。
-- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单/权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、代理、超时、主题、思考过程显示等）；保存/读取路径提示。
+- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型管理、服务商预设、API 格式、模型拉取、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等）；保存/读取路径提示。
 - **渲染兼容与性能**：启动时自动选择渲染模式——Wayland 会话 + 可用的 `/dev/dri/renderD*` GPU 节点 + WebKitGTK ≥ 2.42 时使用 Wayland 原生后端 + 硬件加速（性能模式），避免高分屏缩放时软件渲染/XWayland 卡顿；旧版 WebKitGTK 4.0/2.38 或 X11 环境使用 X11 + 软件渲染兼容模式，并自动关闭径向渐变、阴影、过渡与动画（`reduce-effects`）以规避闪烁/白块并降低 CPU 占用。可用环境变量 `USB_AI_AGENT_RENDER_MODE=auto|performance|compatible`、`USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0` 强制覆盖，启动日志会输出实际渲染模式。
-- **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口（deb 包已自带系统级入口），避免 Wayland/UKUI/GNOME 任务栏因匹配不到 desktop 文件而回退成 Python 图标。
+- **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口，并刷新 `hicolor/icon-theme.cache`（无更新工具时删除旧缓存让图标主题重新扫描），同时为 GTK 窗口设置 `icon-name` 与 `icon-from-file`，避免 Wayland/UKUI/GNOME 任务栏或窗口标题栏左上角因匹配不到 desktop 文件/旧图标缓存而显示 Python 图标。
 
 ---
 
@@ -516,7 +520,7 @@ dist/
 └─ usb-ai-agent-<VERSION>-linux.tar.gz  # 目录版压缩包（约 13MB）
 ```
 
-单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window5`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（五个架构均来自平台 0.1.5-7 `.deb`）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
+单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window6`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（amd64 / arm64 / loong64 / sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb`）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
 
 ### 本地 Mock 模型
 
@@ -526,7 +530,7 @@ dist/
 
 ## Debian / 麒麟平台打包
 
-仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-7`（见 `debian/changelog`）：
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-8`（见 `debian/changelog`）：
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
@@ -550,6 +554,7 @@ dpkg-buildpackage -S -us -uc
 - `0.1.5-5` 新增思考过程显示开关（折叠/展开/隐藏，可逐条点击打开关闭）；按模型默认提供上下文窗口与最大输出 tokens 配置（设置弹窗自动填入、可手动修改/恢复默认，CLI `/model` 同步更新），并按模型上下文窗口裁剪历史与向 OpenAI 兼容接口发送最大输出 tokens。
 - `0.1.5-6` 补齐随包 WebKit2GTK 4.0 typelib（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`），并让 `desktop_app.py` 按本机实际 WebKit2 运行库版本分别检查对应 typelib；修复麒麟 V10 SP1 等只有 `libwebkit2gtk-4.0` 运行库、未装 `gir1.2-webkit2-4.0` 时无法打开 GTK/WebKit2 原生窗口的问题。单文件 payload 标记再次递增，旧 `.usb-ai-agent/` 会自动重新解压补齐 typelib。
 - `0.1.5-7` 新增多模型管理（设置弹窗卡片并列展示 / 添加 / 编辑 / 删除 / 设为当前，右上角模型菜单快速切换）；历史会话支持右键重命名 / 删除；用户消息支持编辑后重新发送与复制；数据目录支持右键打开文件管理器；工具调用轮数默认改为 0（不限制）；高分屏 Wayland 设备自动启用 Wayland 原生 + 硬件加速渲染（旧版 WebKitGTK 仍自动回退 X11 + 软件兼容模式，软件模式下减少界面特效）；修复部分桌面任务栏显示 Python 图标的问题。
+- `0.1.5-8` 修复当前会话在运行开始时未立即出现在左侧列表的问题；支持任务运行中新建对话或切换会话，当前任务在后台继续运行，切回可恢复实时输出并单独停止；后端允许不同会话并行运行，`/api/stop` 支持按 `sessionId` 定向停止，后台会话待确认时在侧边栏高亮提示；新增图片与文本/日志/代码文件附件（回形针选择、拖拽、粘贴，最多 5 个 / 20MB，图片以多模态发送、文本内联并截断，保存在 `data/attachments/` 且删除会话时清理）；新增模型思考强度设置（默认 / 低 / 中 / 高 / 最高（Max），OpenAI 发送 `reasoning_effort`，Anthropic 按强度启用 thinking 预算）；修复从 U 盘/源码启动时窗口左上角仍显示 Python 图标的问题（自动刷新用户图标缓存并设置 GTK 窗口图标名）。本轮 mips64el 二进制暂沿用 0.1.5-7，其余四个架构已更新为 0.1.5-8。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -579,8 +584,8 @@ dpkg-buildpackage -S -us -uc
 | `app/icon.png` | 窗口图标 |
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
-| `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（五个架构均来自平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
-| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-7` |
+| `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（amd64/arm64/loong64/sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-8` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |
@@ -595,8 +600,9 @@ dpkg-buildpackage -S -us -uc
 
 - 本地 HTTP 服务只监听 `127.0.0.1`，设置 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Content-Security-Policy` 等响应头；静态资源只提供内嵌白名单文件；桌面窗口禁止外部链接在应用内导航。
 - 灾难性命令检测覆盖 `rm -rf` 根/系统目录、磁盘格式化、dd 写块设备、分区改写、fork 炸弹、递归修改系统目录权限、嵌套 shell/eval/命令替换等常见形式。
-- 一次只允许一个任务执行；可在界面点击“停止”或终端中断当前任务。
+- 支持多个会话并行运行；同一会话同一时间只允许一个任务，可在界面按会话点击“停止”或终端中断全部任务；后台运行任务仅在用户主动切换到对应会话时恢复展示实时输出。
 - 所有工具调用及决策写入 `data/audit.log`，可事后追溯。
+- 附件接口 `/api/attachments/<id>` 仅按服务端生成的 `att_` 随机 ID 读取文件，拒绝路径穿越；新附件按类型/大小校验（图片 ≤ 8MB、文本 ≤ 1MB、最多 5 个/总计 ≤ 20MB），保存到 `data/attachments/` 且文件权限 600，仅在调用你配置的模型接口时随消息发送，不会上传到其他服务。
 - 配置权限 600；所有数据本地保存，不上传到除你配置的模型 API 之外的任何服务。
 
 ### 已知限制
@@ -618,7 +624,7 @@ dpkg-buildpackage -S -us -uc
 A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64`、`linux/arm64`、`linux/loong64`（龙芯）、`linux/mips64el`（龙芯 MIPS64el）、`linux/sw64`（申威）五套 Go 静态二进制，同一份脚本可在这些架构的 Linux 上直接运行，按 `uname -m` 自动选择（`mips64`/`mips64el`/`mips64le` 均映射到 mips64el，`sw_64`/`sw64`/`sunway` 均映射到 sw64）；其他架构（armv7、riscv64 等）以及 Windows/macOS 暂不支持。依赖方面：CLI 与本地 HTTP 服务只依赖 Linux 内核，不需要 Go/Python/glibc 动态库；单文件解压需要基础命令 `awk/tail/tar/gzip/readlink` 等以及可写可执行的 U 盘目录；桌面窗口优先使用系统的 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1/4.0（项目自带 WebKit2 typelib，但不含 `.so` 运行库）；系统没有 WebKit2 或 Python3 时，自动改用系统浏览器的独立应用窗口模式：Chromium 系浏览器使用 `--app` 独立窗口，只有 Firefox 时用专用 profile 隐藏工具栏打开独立窗口，**无需安装 WebKit2**；只有图形桌面和可用浏览器都没有时，才回退普通浏览器模式或 `-cli` / `-web -no-open`。详细矩阵见[支持架构与依赖说明](#支持架构与依赖说明)。
 
 **Q：五个架构的二进制从哪来？本机需要安装 Go 才能构建单文件脚本吗？**
-A：不需要。`prebuilt/` 已放入 amd64/arm64/loong64/mips64el/sw64 从平台 0.1.5-7 `.deb` 提取的静态二进制（Go 版本分别为 amd64/arm64/mips64el go1.13.8、loong64 go1.15.6、sw64 go1.18.7 sw1.0.0-SP.1），并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
+A：不需要。`prebuilt/` 已放入 amd64/arm64/loong64/mips64el/sw64 的平台预编译静态二进制（amd64/arm64/loong64/sw64 来自 0.1.5-8 `.deb`，mips64el 暂为 0.1.5-7 `.deb`；Go 版本分别为 amd64/arm64/mips64el go1.13.8、loong64 go1.15.6、sw64 go1.18.7 sw1.0.0-SP.1），并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
 
 **Q：需要把整个项目文件夹放到 U 盘吗？会不会太大？**
 A：不需要。U 盘只需要放 `dist/usb-ai-agent.sh` 一个文件（约 13MB），它内置 amd64/arm64/loong64/mips64el/sw64 五架构程序、桌面窗口脚本和 WebKit2 typelib；首次运行自动在同目录生成隐藏目录 `.usb-ai-agent/`（解压后约 34MB，含程序、配置与会话数据）。也可以改用目录版 `dist/usb-ai-agent/`（约 34MB）。源码、测试、`dev/`、`web/`、打包中间文件都不需要放。

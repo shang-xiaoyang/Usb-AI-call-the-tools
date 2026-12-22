@@ -816,17 +816,21 @@ func TestChatStopCancelsRun(t *testing.T) {
 func TestChatConflictWhileRunning(t *testing.T) {
 	app, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
 
-	// 模拟已有任务在运行
+	sess, err := app.newSession("same-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 模拟同一会话已有任务在运行
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rs, err := app.beginRun("x", cancel)
+	rs, err := app.beginRun(sess.ID, cancel)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.endRun(rs)
 
-	code := postJSON(t, ts.URL+"/api/chat", map[string]interface{}{"message": "hi"}, nil)
+	code := postJSON(t, ts.URL+"/api/chat", map[string]interface{}{"sessionId": sess.ID, "message": "hi"}, nil)
 	if code != 409 {
-		t.Errorf("expected 409 while running, got %d", code)
+		t.Errorf("expected 409 for same running session, got %d", code)
 	}
 }

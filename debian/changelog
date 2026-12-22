@@ -1,3 +1,30 @@
+usb-ai-agent (0.1.5-8) unstable; urgency=medium
+
+  * Show the current conversation in the sidebar immediately after sending
+    the first message, with live "running" / "waiting for confirmation" state.
+  * Allow starting a new conversation or switching to another conversation
+    while a task is still running; background conversations keep streaming
+    and can be switched back to with their live progress restored.
+  * Allow different sessions to run concurrently on the backend; /api/stop now
+    accepts an optional sessionId to stop only that conversation.
+  * Background sessions that need tool confirmation are marked in the sidebar
+    and prompt the user to switch to them.
+  * Support image and text file attachments in chat (picker button, drag and
+    drop, paste): images (PNG/JPG/GIF/WEBP, up to 8MB each) are sent as
+    multimodal content to OpenAI-compatible and Anthropic APIs; text/log/code
+    files (up to 1MB each, max 5 attachments / 20MB total) are inlined into
+    the user message with truncation, served from /api/attachments/<id> and
+    stored under data/attachments/ with session cleanup on delete.
+  * Add configurable model reasoning effort (default/low/medium/high/max) in
+    the topbar and settings dialog, persisted as reasoningEffort; OpenAI-compatible
+    requests send reasoning_effort, and Anthropic requests enable thinking
+    with 1024/4096/8192/16384-token budgets clamped to max_tokens.
+  * Fix the window titlebar still showing the Python icon when running from
+    USB/source: refresh the user hicolor icon cache after installing the app
+    icon and also set the GTK window default icon name / icon name.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Tue, 22 Dec 2026 16:50:00 +0800
+
 usb-ai-agent (0.1.5-7) unstable; urgency=medium
 
   * Add multi-model management: the settings dialog shows configured model

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +242,75 @@ func TestUnlimitedToolRounds(t *testing.T) {
 	}
 	if got := lastAssistantContent(t, events); got != "done after many rounds" {
 		t.Errorf("final content = %q", got)
+	}
+}
+
+func TestConcurrentSessionsRunIndependently(t *testing.T) {
+	mock := newMockLLM(t, FormatOpenAI, []mockResponse{{Content: "reply from B"}})
+	app, ts := setupTestApp(t, ModeFull, mock.URL(), FormatOpenAI)
+
+	// 会话 A 正在运行的时候，会话 B 仍可以独立发起对话
+	sessA, err := app.newSession("A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	rsA, err := app.beginRun(sessA.ID, cancelA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.endRun(rsA)
+
+	sessB, err := app.newSession("B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := runChatSSE(t, ts.URL, map[string]interface{}{"sessionId": sessB.ID, "message": "hello B"}, nil)
+	if len(findEvents(events, "error")) > 0 {
+		t.Fatalf("running session B while A active failed: %+v", findEvents(events, "error"))
+	}
+	if got := lastAssistantContent(t, events); got != "reply from B" {
+		t.Errorf("session B reply = %q", got)
+	}
+	if !app.sessionRunning(sessA.ID) {
+		t.Error("session A should still be running after session B finished")
+	}
+}
+
+func TestStopRunTargetedBySession(t *testing.T) {
+	app, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	rsA, err := app.beginRun("session-a", cancelA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.endRun(rsA)
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	rsB, err := app.beginRun("session-b", cancelB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.endRun(rsB)
+
+	var stopResp struct {
+		Stopped bool `json:"stopped"`
+	}
+	code := doJSONRequest(t, http.MethodPost, ts.URL+"/api/stop", map[string]interface{}{"sessionId": "session-a"}, &stopResp)
+	if code != 200 || !stopResp.Stopped {
+		t.Fatalf("targeted stop status=%d stopped=%v", code, stopResp.Stopped)
+	}
+	if ctxA.Err() == nil {
+		t.Error("session A context should be canceled")
+	}
+	if ctxB.Err() != nil {
+		t.Error("session B context should not be canceled by targeted stop")
+	}
+	if !app.sessionRunning("session-b") {
+		t.Error("session B should still be running")
 	}
 }
 

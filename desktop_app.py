@@ -317,6 +317,34 @@ def _system_desktop_entry_exists():
     return False
 
 
+def refresh_icon_cache(icons_root, icon_path):
+    """更新用户 hicolor 图标缓存，避免 GTK/桌面环境仍读取旧的缓存而找不到新图标。"""
+    cache = os.path.join(icons_root, "icon-theme.cache")
+    try:
+        need = (not os.path.exists(cache)) or (os.path.getmtime(cache) < os.path.getmtime(icon_path))
+    except Exception:
+        need = True
+    if not need:
+        return
+    try:
+        proc = subprocess.run(
+            ["gtk-update-icon-cache", "-f", "-t", icons_root],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        if proc.returncode == 0:
+            return
+    except Exception:
+        pass
+    # 没有更新工具或执行失败时，删除旧缓存让 GTK 直接扫描图标目录
+    try:
+        if os.path.exists(cache):
+            os.remove(cache)
+    except Exception:
+        pass
+
+
 def ensure_desktop_integration():
     """确保任务栏能按 usb-ai-agent 识别窗口和图标。
 
@@ -334,7 +362,8 @@ def ensure_desktop_integration():
             os.path.expanduser("~"), ".local", "share"
         )
         apps_dir = os.path.join(data_home, "applications")
-        icon_dir = os.path.join(data_home, "icons", "hicolor", "256x256", "apps")
+        icons_root = os.path.join(data_home, "icons", "hicolor")
+        icon_dir = os.path.join(icons_root, "256x256", "apps")
         os.makedirs(apps_dir, exist_ok=True)
         os.makedirs(icon_dir, exist_ok=True)
 
@@ -351,6 +380,7 @@ def ensure_desktop_integration():
             if not same_icon:
                 with open(installed_icon, "wb") as dst:
                     dst.write(icon_data)
+            refresh_icon_cache(icons_root, installed_icon)
             icon_value = APP_ID
         except Exception:
             icon_value = icon_path
@@ -758,6 +788,16 @@ def main():
     win.set_position(Gtk.WindowPosition.CENTER)
 
     icon_path = os.path.join(SCRIPT_DIR, "app", "icon.png")
+    # 同时设置图标名称（主题/窗口装饰按名称查找）与图标文件（X11 fallback）。
+    # 注意顺序：set_icon_name 会清空已有 icon list，因此先设置名称再加载 PNG。
+    try:
+        Gtk.Window.set_default_icon_name(APP_ID)
+    except Exception:
+        pass
+    try:
+        win.set_icon_name(APP_ID)
+    except Exception:
+        pass
     if os.path.exists(icon_path):
         try:
             Gtk.Window.set_default_icon_from_file(icon_path)

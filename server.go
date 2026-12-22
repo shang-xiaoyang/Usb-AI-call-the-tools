@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,7 +29,7 @@ type App struct {
 	cfgWarning string
 
 	runMu  sync.Mutex
-	active *runState
+	active map[string]*runState
 
 	confirmMu sync.Mutex
 	confirms  map[string]chan bool
@@ -51,6 +52,7 @@ func NewApp(home, version string) (*App, error) {
 	a := &App{
 		home:     absHome,
 		version:  version,
+		active:   map[string]*runState{},
 		confirms: map[string]chan bool{},
 	}
 	a.workDir, _ = os.Getwd()
@@ -102,6 +104,24 @@ func (a *App) setMode(mode string) (Config, error) {
 	defer a.cfgMu.Unlock()
 	cfg := a.cfg
 	cfg.PermissionMode = mode
+	cfg.normalize()
+	if err := saveConfig(a.home, cfg); err != nil {
+		return Config{}, fmt.Errorf("保存配置失败: %w", err)
+	}
+	a.cfg = cfg
+	return cfg, nil
+}
+
+// setReasoningEffort 切换模型思考强度并持久化。
+func (a *App) setReasoningEffort(effort string) (Config, error) {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if !validReasoningEffort(effort) {
+		return Config{}, errors.New("无效的思考强度（可选 default / low / medium / high / max）")
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	cfg := a.cfg
+	cfg.ReasoningEffort = effort
 	cfg.normalize()
 	if err := saveConfig(a.home, cfg); err != nil {
 		return Config{}, fmt.Errorf("保存配置失败: %w", err)
@@ -168,42 +188,52 @@ func (a *App) setActiveModel(id string) (Config, error) {
 func (a *App) beginRun(sessionID string, cancel context.CancelFunc) (*runState, error) {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	if a.active != nil {
-		return nil, errors.New("当前已有任务正在执行，请先等待完成或点击“停止”")
+	if _, exists := a.active[sessionID]; exists {
+		return nil, errors.New("当前会话已有任务正在执行，请先等待完成或点击“停止”")
 	}
 	rs := &runState{cancel: cancel, sessionID: sessionID, started: time.Now()}
-	a.active = rs
+	a.active[sessionID] = rs
 	return rs, nil
 }
 
 func (a *App) endRun(rs *runState) {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	if a.active == rs {
-		a.active = nil
+	if cur, ok := a.active[rs.sessionID]; ok && cur == rs {
+		delete(a.active, rs.sessionID)
 	}
 }
 
-func (a *App) stopRun() bool {
+// stopRun 停止指定会话的任务；sessionID 为空时停止全部正在运行的任务。
+func (a *App) stopRun(sessionID string) bool {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	if a.active != nil {
-		a.active.cancel()
-		return true
+	if sessionID != "" {
+		if rs, ok := a.active[sessionID]; ok {
+			rs.cancel()
+			return true
+		}
+		return false
 	}
-	return false
+	stopped := false
+	for _, rs := range a.active {
+		rs.cancel()
+		stopped = true
+	}
+	return stopped
 }
 
 func (a *App) isRunning() bool {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	return a.active != nil
+	return len(a.active) > 0
 }
 
 func (a *App) sessionRunning(id string) bool {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	return a.active != nil && a.active.sessionID == id
+	_, ok := a.active[id]
+	return ok
 }
 
 func (a *App) askConfirm(ctx context.Context, emit func(Event), req ConfirmRequest) bool {
@@ -266,10 +296,12 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/api/open-path", a.handleOpenPath)
 	mux.HandleFunc("/api/mode", a.handleMode)
 	mux.HandleFunc("/api/theme", a.handleTheme)
+	mux.HandleFunc("/api/reasoning-effort", a.handleReasoningEffort)
 	mux.HandleFunc("/api/test", a.handleTest)
 	mux.HandleFunc("/api/models", a.handleModels)
 	mux.HandleFunc("/api/sessions", a.handleSessions)
 	mux.HandleFunc("/api/sessions/", a.handleSession)
+	mux.HandleFunc("/api/attachments/", a.handleAttachment)
 	mux.HandleFunc("/api/chat", a.handleChat)
 	mux.HandleFunc("/api/confirm", a.handleConfirm)
 	mux.HandleFunc("/api/stop", a.handleStop)
@@ -434,6 +466,26 @@ func (a *App) handleMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.configResponse(cfg))
 }
 
+func (a *App) handleReasoningEffort(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		Effort string `json:"effort"`
+	}
+	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg, err := a.setReasoningEffort(req.Effort)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, a.configResponse(cfg))
+}
+
 func (a *App) handleTheme(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
@@ -507,10 +559,6 @@ func (a *App) handleActiveModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(w, r, &req, 1<<16); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if a.isRunning() {
-		writeErr(w, http.StatusConflict, "任务执行中，请先等待完成或点击“停止”后再切换模型")
 		return
 	}
 	cfg, err := a.setActiveModel(req.ID)
@@ -699,16 +747,17 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		SessionID string `json:"sessionId"`
-		Message   string `json:"message"`
-		EditIndex *int   `json:"editIndex"`
+		SessionID   string                  `json:"sessionId"`
+		Message     string                  `json:"message"`
+		EditIndex   *int                    `json:"editIndex"`
+		Attachments []ChatAttachmentRequest `json:"attachments"`
 	}
-	if err := decodeJSON(w, r, &req, 4<<20); err != nil {
+	if err := decodeJSON(w, r, &req, 32<<20); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	msg := strings.TrimSpace(req.Message)
-	if msg == "" {
+	if msg == "" && len(req.Attachments) == 0 {
 		writeErr(w, http.StatusBadRequest, "消息不能为空")
 		return
 	}
@@ -722,17 +771,12 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "当前连接不支持流式输出")
 		return
 	}
-	if a.isRunning() {
-		writeErr(w, http.StatusConflict, "当前已有任务正在执行，请先等待完成或点击“停止”")
-		return
-	}
 	if req.EditIndex != nil && strings.TrimSpace(req.SessionID) == "" {
 		writeErr(w, http.StatusBadRequest, "编辑消息需要提供会话 ID")
 		return
 	}
 
 	var session *Session
-	created := false
 	if strings.TrimSpace(req.SessionID) != "" {
 		loaded, err := a.loadSession(strings.TrimSpace(req.SessionID))
 		if err != nil {
@@ -755,14 +799,23 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		session = loaded
-	} else {
-		createdSess, err := a.newSession(msg)
+	}
+	attachments, err := a.resolveAttachments(req.Attachments)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	titleText := msg
+	if titleText == "" && len(attachments) > 0 {
+		titleText = "附件：" + attachments[0].Name
+	}
+	if session == nil {
+		createdSess, err := a.newSession(titleText)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		session = createdSess
-		created = true
 	}
 
 	runCtx, cancel := context.WithCancel(r.Context())
@@ -774,20 +827,18 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.endRun(rs)
 
-	titleChanged := false
 	if req.EditIndex != nil {
 		idx := *req.EditIndex
 		newTitle := ""
 		if idx == 0 {
-			newTitle = makeSessionTitle(msg)
-			titleChanged = true
+			newTitle = makeSessionTitle(titleText)
 		}
 		if err := a.truncateSession(session, idx, newTitle); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
-	userMsg := ChatMessage{Role: "user", Content: msg, TS: nowMillis()}
+	userMsg := ChatMessage{Role: "user", Content: msg, Attachments: attachments, TS: nowMillis()}
 	if err := a.appendMessage(session, userMsg); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -808,9 +859,9 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	if created || titleChanged {
-		send(Event{Type: "session", SessionID: session.ID, Title: session.Title})
-	}
+	// 每次请求都告知当前会话 ID/标题，便于前端立即在侧边栏显示并高亮当前会话，
+	// 包括在旧会话继续追问、或后台运行期间新建/切换会话的场景。
+	send(Event{Type: "session", SessionID: session.ID, Title: session.Title})
 
 	env := &RunEnv{
 		App:            a,
@@ -863,6 +914,22 @@ func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
 		return
 	}
-	stopped := a.stopRun()
+	var req struct {
+		SessionID string `json:"sessionId"`
+	}
+	if r.Body != nil {
+		raw, err := ioutil.ReadAll(io.LimitReader(r.Body, 1<<16))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "读取请求失败")
+			return
+		}
+		if strings.TrimSpace(string(raw)) != "" {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				writeErr(w, http.StatusBadRequest, "请求 JSON 解析失败")
+				return
+			}
+		}
+	}
+	stopped := a.stopRun(strings.TrimSpace(req.SessionID))
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "stopped": stopped})
 }

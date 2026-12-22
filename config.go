@@ -28,6 +28,12 @@ const (
 	ReasoningCollapsed = "collapsed"
 	ReasoningExpanded  = "expanded"
 	ReasoningHidden    = "hidden"
+
+	ReasoningEffortDefault = "default"
+	ReasoningEffortLow     = "low"
+	ReasoningEffortMedium  = "medium"
+	ReasoningEffortHigh    = "high"
+	ReasoningEffortMax     = "max"
 )
 
 // ModelProfile 是界面中配置的一个模型档案（可配置多个模型并快速切换）。
@@ -64,6 +70,7 @@ type Config struct {
 	ContextWindow     int            `json:"contextWindow"`               // 模型上下文窗口（tokens）
 	MaxTokens         int            `json:"maxTokens"`                   // 最大输出 tokens
 	ReasoningMode     string         `json:"reasoningMode"`               // collapsed | expanded | hidden
+	ReasoningEffort   string         `json:"reasoningEffort"`             // default | low | medium | high | max
 	Models            []ModelProfile `json:"models,omitempty"`
 	ActiveModelID     string         `json:"activeModelId,omitempty"`
 }
@@ -83,6 +90,7 @@ func defaultConfig() Config {
 		ContextWindow:     128000,
 		MaxTokens:         8192,
 		ReasoningMode:     ReasoningCollapsed,
+		ReasoningEffort:   ReasoningEffortDefault,
 	}
 }
 
@@ -105,6 +113,14 @@ func validTheme(t string) bool {
 func validReasoningMode(m string) bool {
 	switch m {
 	case ReasoningCollapsed, ReasoningExpanded, ReasoningHidden:
+		return true
+	}
+	return false
+}
+
+func validReasoningEffort(e string) bool {
+	switch e {
+	case ReasoningEffortDefault, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortMax:
 		return true
 	}
 	return false
@@ -185,6 +201,10 @@ func (c *Config) normalize() {
 	c.ReasoningMode = strings.ToLower(strings.TrimSpace(c.ReasoningMode))
 	if !validReasoningMode(c.ReasoningMode) {
 		c.ReasoningMode = ReasoningCollapsed
+	}
+	c.ReasoningEffort = strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
+	if !validReasoningEffort(c.ReasoningEffort) {
+		c.ReasoningEffort = ReasoningEffortDefault
 	}
 
 	// 旧版单模型配置：未指定上下文窗口/最大输出时，优先沿用 contextCharBudget，再按模型默认值补齐。

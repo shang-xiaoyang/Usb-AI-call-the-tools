@@ -135,7 +135,7 @@ func main() {
 	go func() {
 		<-sigCh
 		fmt.Println("\n正在退出…")
-		app.stopRun()
+		app.stopRun("")
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

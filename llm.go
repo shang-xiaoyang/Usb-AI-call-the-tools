@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,13 +28,49 @@ type ToolCall struct {
 
 // ChatMessage 是会话中的一条消息，同时用于界面展示与落盘存储。
 type ChatMessage struct {
-	Role       string     `json:"role"` // user | assistant | tool
-	Content    string     `json:"content"`
-	Reasoning  string     `json:"reasoning,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	Name       string     `json:"name,omitempty"`
-	TS         int64      `json:"ts,omitempty"`
+	Role        string       `json:"role"` // user | assistant | tool
+	Content     string       `json:"content"`
+	Reasoning   string       `json:"reasoning,omitempty"`
+	ToolCalls   []ToolCall   `json:"tool_calls,omitempty"`
+	ToolCallID  string       `json:"tool_call_id,omitempty"`
+	Name        string       `json:"name,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	TS          int64        `json:"ts,omitempty"`
+}
+
+// attachmentTextSuffix 把文本附件（日志、配置、代码等）拼入用户消息文本。
+func attachmentTextSuffix(atts []Attachment) string {
+	var sb strings.Builder
+	for _, att := range atts {
+		if att.Kind != "text" {
+			continue
+		}
+		if len(att.Data) == 0 {
+			continue
+		}
+		name := att.Name
+		if name == "" {
+			name = "附件"
+		}
+		sb.WriteString("\n\n--- 附件: ")
+		sb.WriteString(name)
+		sb.WriteString(" ---\n")
+		sb.Write(att.Data)
+		if att.Size > int64(len(att.Data)) {
+			sb.WriteString("\n...（附件内容过长，已截断）")
+		}
+		sb.WriteString("\n--- 附件结束 ---")
+	}
+	return sb.String()
+}
+
+func hasImageAttachments(atts []Attachment) bool {
+	for _, att := range atts {
+		if att.Kind == "image" && len(att.Data) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ToolSpec 是发送给模型的工具声明。
@@ -261,7 +298,27 @@ func openAIMessages(system string, msgs []ChatMessage) []map[string]interface{} 
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			out = append(out, map[string]interface{}{"role": "user", "content": m.Content})
+			text := m.Content + attachmentTextSuffix(m.Attachments)
+			if !hasImageAttachments(m.Attachments) {
+				out = append(out, map[string]interface{}{"role": "user", "content": text})
+				break
+			}
+			parts := make([]map[string]interface{}, 0, len(m.Attachments)+1)
+			if strings.TrimSpace(text) != "" {
+				parts = append(parts, map[string]interface{}{"type": "text", "text": text})
+			}
+			for _, att := range m.Attachments {
+				if att.Kind != "image" || len(att.Data) == 0 {
+					continue
+				}
+				parts = append(parts, map[string]interface{}{
+					"type": "image_url",
+					"image_url": map[string]interface{}{
+						"url": "data:" + att.Mime + ";base64," + base64.StdEncoding.EncodeToString(att.Data),
+					},
+				})
+			}
+			out = append(out, map[string]interface{}{"role": "user", "content": parts})
 		case "assistant":
 			item := map[string]interface{}{"role": "assistant", "content": m.Content}
 			if len(m.ToolCalls) > 0 {
@@ -314,6 +371,9 @@ func streamOpenAI(ctx context.Context, client *http.Client, cfg Config, system s
 		} else {
 			payload["max_tokens"] = cfg.MaxTokens
 		}
+	}
+	if effort := strings.ToLower(strings.TrimSpace(cfg.ReasoningEffort)); effort == ReasoningEffortLow || effort == ReasoningEffortMedium || effort == ReasoningEffortHigh || effort == ReasoningEffortMax {
+		payload["reasoning_effort"] = effort
 	}
 	if len(tools) > 0 {
 		ts := make([]map[string]interface{}, 0, len(tools))
@@ -617,10 +677,28 @@ func anthropicMessages(msgs []ChatMessage) []map[string]interface{} {
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			if m.Content == "" {
+			text := m.Content + attachmentTextSuffix(m.Attachments)
+			blocks := make([]map[string]interface{}, 0, len(m.Attachments)+1)
+			if strings.TrimSpace(text) != "" {
+				blocks = append(blocks, map[string]interface{}{"type": "text", "text": text})
+			}
+			for _, att := range m.Attachments {
+				if att.Kind != "image" || len(att.Data) == 0 {
+					continue
+				}
+				blocks = append(blocks, map[string]interface{}{
+					"type": "image",
+					"source": map[string]interface{}{
+						"type":       "base64",
+						"media_type": att.Mime,
+						"data":       base64.StdEncoding.EncodeToString(att.Data),
+					},
+				})
+			}
+			if len(blocks) == 0 {
 				continue
 			}
-			add("user", map[string]interface{}{"type": "text", "text": m.Content})
+			add("user", blocks...)
 		case "assistant":
 			blocks := make([]map[string]interface{}, 0, len(m.ToolCalls)+1)
 			if strings.TrimSpace(m.Content) != "" {
@@ -670,6 +748,33 @@ func anthropicMessages(msgs []ChatMessage) []map[string]interface{} {
 	return res
 }
 
+func anthropicThinkingBudget(effort string, maxTokens int) int {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	budget := 0
+	switch effort {
+	case ReasoningEffortLow:
+		budget = 1024
+	case ReasoningEffortMedium:
+		budget = 4096
+	case ReasoningEffortHigh:
+		budget = 8192
+	case ReasoningEffortMax:
+		budget = 16384
+	default:
+		return 0
+	}
+	if maxTokens <= 1024 {
+		return 0
+	}
+	if budget >= maxTokens {
+		budget = maxTokens - 1
+	}
+	if budget < 1024 {
+		return 0
+	}
+	return budget
+}
+
 func streamAnthropic(ctx context.Context, client *http.Client, cfg Config, system string, msgs []ChatMessage, tools []ToolSpec, cb StreamCallbacks) (*LLMResponse, error) {
 	maxTokens := cfg.MaxTokens
 	if maxTokens <= 0 {
@@ -683,6 +788,12 @@ func streamAnthropic(ctx context.Context, client *http.Client, cfg Config, syste
 	}
 	if system != "" {
 		payload["system"] = system
+	}
+	if budget := anthropicThinkingBudget(cfg.ReasoningEffort, maxTokens); budget > 0 {
+		payload["thinking"] = map[string]interface{}{
+			"type":          "enabled",
+			"budget_tokens": budget,
+		}
 	}
 	if len(tools) > 0 {
 		ts := make([]map[string]interface{}, 0, len(tools))

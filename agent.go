@@ -249,7 +249,11 @@ func (a *App) runAgent(ctx context.Context, s *Session, env *RunEnv, emit func(E
 			return ctx.Err()
 		}
 		system := buildSystemPrompt(env)
-		msgs := trimMessagesTokens(prepareMessages(s.Messages), inputTokenBudget(env.Config, system, specs))
+		msgs := prepareMessages(s.Messages)
+		if env.App != nil {
+			msgs = env.App.hydrateAttachments(msgs)
+		}
+		msgs = trimMessagesTokens(msgs, inputTokenBudget(env.Config, system, specs))
 		emit(Event{Type: "status", Text: fmt.Sprintf("正在请求模型（第 %d 轮）…", round)})
 
 		resp, err := StreamChat(ctx, env.Config, system, msgs, specs, StreamCallbacks{
@@ -337,8 +341,12 @@ func prepareMessages(msgs []ChatMessage) []ChatMessage {
 		m := msgs[i]
 		switch m.Role {
 		case "user":
-			if strings.TrimSpace(m.Content) != "" {
-				out = append(out, ChatMessage{Role: "user", Content: m.Content})
+			if strings.TrimSpace(m.Content) != "" || len(m.Attachments) > 0 {
+				out = append(out, ChatMessage{
+					Role:        "user",
+					Content:     m.Content,
+					Attachments: append([]Attachment(nil), m.Attachments...),
+				})
 			}
 			i++
 		case "assistant":
@@ -421,6 +429,17 @@ func msgTokens(m ChatMessage) int {
 	n := estimateTokens(m.Content) + 8
 	for _, tc := range m.ToolCalls {
 		n += estimateTokens(tc.Name) + estimateTokens(tc.Arguments) + 8
+	}
+	for _, att := range m.Attachments {
+		if att.Kind == "image" {
+			n += 800
+			continue
+		}
+		if len(att.Data) > 0 {
+			n += len(att.Data)/3 + 32
+		} else {
+			n += 64
+		}
 	}
 	return n
 }
