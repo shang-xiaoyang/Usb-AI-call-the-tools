@@ -4,13 +4,13 @@
 
 | 文件 | 目标平台 | Go 版本 / 来源 | 大小 |
 |---|---|---|---:|
-| `usb-ai-agent-linux-amd64` | Linux x86_64（amd64） | 平台 `.deb` 提取（go1.13.8，0.1.5-8） | 6.8MB |
-| `usb-ai-agent-linux-arm64` | Linux aarch64（arm64） | 平台 `.deb` 提取（go1.13.8，0.1.5-8） | 6.5MB |
-| `usb-ai-agent-linux-loong64` | Linux loongarch64（龙芯） | 平台 `.deb` 提取（go1.15.6，0.1.5-8） | 5.7MB |
-| `usb-ai-agent-linux-mips64el` | Linux mips64el（龙芯 MIPS64el） | 平台 `.deb` 提取（go1.13.8，0.1.5-7；本轮暂未重编） | 7.0MB |
-| `usb-ai-agent-linux-sw64` | Linux sw_64（申威） | 平台 `.deb` 提取（go1.18.7 sw1.0.0-SP.1，0.1.5-8） | 7.4MB |
+| `usb-ai-agent-linux-amd64` | Linux x86_64（amd64） | 平台 `.deb` 提取（go1.13.8，0.1.5-15） | 6.8MB |
+| `usb-ai-agent-linux-arm64` | Linux aarch64（arm64） | 平台 `.deb` 提取（go1.13.8，0.1.5-15） | 6.5MB |
+| `usb-ai-agent-linux-loong64` | Linux loongarch64（龙芯） | 平台 `.deb` 提取（go1.15.6，0.1.5-15） | 5.8MB |
+| `usb-ai-agent-linux-mips64el` | Linux mips64el（龙芯 MIPS64el） | 平台 `.deb` 提取（go1.13.8，0.1.5-15） | 7.2MB |
+| `usb-ai-agent-linux-sw64` | Linux sw_64（申威） | 平台 `.deb` 提取（go1.18.7 sw1.0.0-SP.1，0.1.5-15） | 7.4MB |
 
-> 说明：amd64 / arm64 / loong64 / sw64 已从平台导出的 0.1.5-8 `.deb` 中提取 `/usr/lib/usb-ai-agent/bin/` 二进制替换；mips64el 本轮先保留 0.1.5-7 平台产物，待平台导出 0.1.5-8 `.deb` 后再同样提取替换并执行 `./build.sh`。
+> 说明：五个架构均已从平台导出的 0.1.5-15 `.deb` 中提取 `/usr/lib/usb-ai-agent/bin/` 二进制替换，包含多模型配置、聊天体验、界面缩放修复与全部界面优化。
 
 全部为 `CGO_ENABLED=0` 静态 ELF 可执行文件，不依赖目标系统动态库。
 

@@ -79,15 +79,15 @@
 
 ### 平台预编译二进制与五架构说明
 
-Go 官方工具链不包含申威 `sw_64` 后端。`prebuilt/` 中 amd64 / arm64 / loong64 / sw64 已从平台导出的 0.1.5-8 `.deb` 中提取最新二进制替换（含多会话后台并行、图片/文件附件、模型思考强度、窗口图标修复等改动）；mips64el 本轮暂保留 0.1.5-7 平台产物，待平台导出 0.1.5-8 `.deb` 后再更新：
+Go 官方工具链不包含申威 `sw_64` 后端。`prebuilt/` 中 amd64 / arm64 / loong64 / mips64el / sw64 五个架构均已从平台导出的 0.1.5-15 `.deb` 中提取最新二进制替换（含多模型配置、聊天体验、界面缩放修复与全部界面优化）：
 
 | 文件 | 目标架构 | Go 版本 | 来源 |
 |---|---|---|---|
-| `prebuilt/usb-ai-agent-linux-amd64` | x86_64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-8） |
-| `prebuilt/usb-ai-agent-linux-arm64` | aarch64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-8） |
-| `prebuilt/usb-ai-agent-linux-loong64` | loongarch64 | go1.15.6 | 平台 `.deb` 提取（0.1.5-8） |
-| `prebuilt/usb-ai-agent-linux-mips64el` | mips64el | go1.13.8 | 平台 `.deb` 提取（0.1.5-7，本轮暂未重编） |
-| `prebuilt/usb-ai-agent-linux-sw64` | sw_64 | go1.18.7 sw1.0.0-SP.1 | 平台 `.deb` 提取（0.1.5-8） |
+| `prebuilt/usb-ai-agent-linux-amd64` | x86_64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-15） |
+| `prebuilt/usb-ai-agent-linux-arm64` | aarch64 | go1.13.8 | 平台 `.deb` 提取（0.1.5-15） |
+| `prebuilt/usb-ai-agent-linux-loong64` | loongarch64 | go1.15.6 | 平台 `.deb` 提取（0.1.5-15） |
+| `prebuilt/usb-ai-agent-linux-mips64el` | mips64el | go1.13.8 | 平台 `.deb` 提取（0.1.5-15） |
+| `prebuilt/usb-ai-agent-linux-sw64` | sw_64 | go1.18.7 sw1.0.0-SP.1 | 平台 `.deb` 提取（0.1.5-15） |
 
 - 5 个二进制均为 `CGO_ENABLED=0` 静态 ELF 可执行文件，版本号 0.1.5，不依赖目标系统动态库；校验值见 `prebuilt/SHA256SUMS`（在项目根目录执行 `sha256sum -c prebuilt/SHA256SUMS`）。
 - 默认 `./build.sh` 直接打包 `prebuilt/` 中的产物（优先于源码编译）；需要从源码重新编译时执行 `REBUILD_FROM_SOURCE=1 ./build.sh`，会编译 amd64 / arm64 / loong64 / mips64el 四个架构，sw64 仍使用预编译产物（也可用 `SW64_BIN=/path/to/usb-ai-agent-linux-sw64` 覆盖）。
@@ -531,7 +531,7 @@ dist/
 └─ usb-ai-agent-<VERSION>-linux.tar.gz  # 目录版压缩包（约 13MB）
 ```
 
-单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window7`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（amd64 / arm64 / loong64 / sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb`）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
+单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window8`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（全部来自平台 0.1.5-15 `.deb` 提取）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
 
 ### 本地 Mock 模型
 
@@ -572,7 +572,7 @@ dpkg-buildpackage -S -us -uc
 - `0.1.5-12` 完善消息滚动交互：用户上翻阅读历史期间流式输出/新消息到达时，回到底部箭头显示脉冲“新内容”提示点且不强行抢滚动；统一自动跟随与按钮显示阈值，回到阈值内自动清除提示；支持焦点不在输入框时按 `End` / `Ctrl+End` 快速回到底部，补充键盘焦点样式与移动端 44px 触控尺寸。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-12 均需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-13` 完善模型配置交互：拉取模型后显示可筛选的搜索选择列表（支持关键字过滤、点击选择、Enter 选择首项、Esc/点击外部收起、重新拉取与按钮展开/收起），模型输入/卡片/参数实时联动并在修改地址、API 格式或 Key 后重置旧模型列表；新增模型配置复制、远程接口“未填 Key”卡片提醒、编辑连接参数后清除过期测试结果、服务商切换清空 Key 的提示（含自定义接口）；设置弹窗新增“有未保存的修改”提示，点击取消/关闭/遮罩或按 Esc 时弹窗确认是否放弃修改，保存成功后正常关闭。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-13 均需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-14` 新增 U 盘 `.desktop` 桌面启动器：`build.sh` 生成便携 `dist/usb-ai-agent.desktop`（通过 `%k` 定位自身目录，自动调用同目录的 `usb-ai-agent.sh` 或 `launch.sh`，适配任意 U 盘挂载路径），目录版内置同名启动器，单文件版与 `launch.sh` 均支持 `--install-desktop` 生成/重写并尝试标记信任（单文件版首次运行缺少启动器时自动补全）；聊天交互补充助手回复复制与带确认的“重新生成”、按会话隔离的输入框草稿及附件恢复、侧边栏历史会话标题搜索。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-14 均需在平台重新编译 `.deb` 后更新二进制。
-- `0.1.5-15` 修复桌面窗口界面缩放问题：在 Xft/GTK 字体 DPI 非 96（如 Xft.dpi=120/144）的系统上，WebKitGTK 会把 CSS 字号额外按 DPI 放大（实测 16px 变成 24px），与页面缩放叠加后导致文字过大、与布局错位；现启动时记录原始 DPI 比例作为界面缩放回退值并统一把 `gtk-xft-dpi` 归一为 96，页面缩放统一承担整体缩放，同时监听运行时 DPI 变化；窗口最大化/全屏时缩放刷新不再强行改变窗口尺寸。另将流式自动跟随与“回到底部”改为即时滚动，避免 CSS smooth 动画在连续输出时产生滚动滞后。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-15 均需在平台重新编译 `.deb` 后更新二进制。
+- `0.1.5-15` 修复桌面窗口界面缩放问题：在 Xft/GTK 字体 DPI 非 96（如 Xft.dpi=120/144）的系统上，WebKitGTK 会把 CSS 字号额外按 DPI 放大（实测 16px 变成 24px），与页面缩放叠加后导致文字过大、与布局错位；现启动时记录原始 DPI 比例作为界面缩放回退值并统一把 `gtk-xft-dpi` 归一为 96，页面缩放统一承担整体缩放，同时监听运行时 DPI 变化；窗口最大化/全屏时缩放刷新不再强行改变窗口尺寸。另将流式自动跟随与“回到底部”改为即时滚动，避免 CSS smooth 动画在连续输出时产生滚动滞后。平台已完成五架构 0.1.5-15 `.deb` 打包，`prebuilt/` 与 U 盘脚本已同步更新为 0.1.5-15。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -602,7 +602,7 @@ dpkg-buildpackage -S -us -uc
 | `app/icon.png` | 窗口图标 |
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
-| `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（amd64/arm64/loong64/sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
+| `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（均来自平台 0.1.5-15 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
 | `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-15` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
@@ -642,7 +642,7 @@ dpkg-buildpackage -S -us -uc
 A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64`、`linux/arm64`、`linux/loong64`（龙芯）、`linux/mips64el`（龙芯 MIPS64el）、`linux/sw64`（申威）五套 Go 静态二进制，同一份脚本可在这些架构的 Linux 上直接运行，按 `uname -m` 自动选择（`mips64`/`mips64el`/`mips64le` 均映射到 mips64el，`sw_64`/`sw64`/`sunway` 均映射到 sw64）；其他架构（armv7、riscv64 等）以及 Windows/macOS 暂不支持。依赖方面：CLI 与本地 HTTP 服务只依赖 Linux 内核，不需要 Go/Python/glibc 动态库；单文件解压需要基础命令 `awk/tail/tar/gzip/readlink` 等以及可写可执行的 U 盘目录；桌面窗口优先使用系统的 Python3 + PyGObject + GTK3 + WebKit2GTK 4.1/4.0（项目自带 WebKit2 typelib，但不含 `.so` 运行库）；系统没有 WebKit2 或 Python3 时，自动改用系统浏览器的独立应用窗口模式：Chromium 系浏览器使用 `--app` 独立窗口，只有 Firefox 时用专用 profile 隐藏工具栏打开独立窗口，**无需安装 WebKit2**；只有图形桌面和可用浏览器都没有时，才回退普通浏览器模式或 `-cli` / `-web -no-open`。详细矩阵见[支持架构与依赖说明](#支持架构与依赖说明)。
 
 **Q：五个架构的二进制从哪来？本机需要安装 Go 才能构建单文件脚本吗？**
-A：不需要。`prebuilt/` 已放入 amd64/arm64/loong64/mips64el/sw64 的平台预编译静态二进制（amd64/arm64/loong64/sw64 来自 0.1.5-8 `.deb`，mips64el 暂为 0.1.5-7 `.deb`；Go 版本分别为 amd64/arm64/mips64el go1.13.8、loong64 go1.15.6、sw64 go1.18.7 sw1.0.0-SP.1），并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
+A：不需要。`prebuilt/` 已放入 amd64/arm64/loong64/mips64el/sw64 的平台预编译静态二进制（全部来自平台 0.1.5-15 `.deb` 提取；Go 版本分别为 amd64/arm64/mips64el go1.13.8、loong64 go1.15.6、sw64 go1.18.7 sw1.0.0-SP.1），并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
 
 **Q：怎么在 U 盘里直接双击 .desktop 启动？提示“不受信任的启动器”怎么办？**
 A：把 `dist/usb-ai-agent.sh` 和 `dist/usb-ai-agent.desktop` 复制到 U 盘同一目录，确保 `usb-ai-agent.desktop` 有可执行权限（`chmod +x usb-ai-agent.desktop`），然后双击即可；它用 `%k` 自动定位自身目录，不依赖 U 盘挂载路径。若文件管理器首次提示“不受信任的启动器”，请右键选择“允许启动 / 信任并启动”（Kylin/UKUI/GNOME/Peony 等可能提示一次）；也可以在终端执行 `./usb-ai-agent.sh --install-desktop`（目录版为 `./launch.sh --install-desktop`），脚本会重写启动器、设置可执行位并尝试通过 `gio set metadata::trusted true` 标记信任。U 盘需可写且不能以 `noexec` 挂载；exFAT/FAT32 若无法保留权限，请按上述方式在目标机器上执行一次 `--install-desktop` 或重新 `chmod +x`。
