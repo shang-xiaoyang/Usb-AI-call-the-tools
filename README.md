@@ -2,7 +2,7 @@
 
 一款可以放进 U 盘的 Linux 现场排查工具：插到有问题但能联网（或可访问内网模型/本机 Ollama）的 Linux 机器上，运行一个脚本弹出一个**独立桌面应用窗口**（优先用系统 GTK3 + WebKit2 内嵌完整对话界面；系统没有 WebKit2 时自动改用系统 Chromium / Firefox 的独立应用窗口模式，同样是一个独立窗口而不是浏览器标签页），接入任意兼容的大模型 API，让 AI 读取系统信息、分析日志、检查服务与网络并执行诊断命令；会话、诊断报告和审计日志自动保存回 U 盘。
 
-- **U 盘只需放一个文件**：`dist/usb-ai-agent.sh`（约 13MB）是自解压单文件启动器，内置 **Linux amd64 + arm64 + loong64（龙芯）+ mips64el（龙芯 MIPS64el）+ sw64（申威）** 五套程序和桌面窗口脚本，**同一份脚本可在这些架构上直接运行**。
+- **U 盘只需放脚本，可双击桌面图标启动**：`dist/usb-ai-agent.sh`（约 13MB）是自解压单文件启动器，内置 **Linux amd64 + arm64 + loong64（龙芯）+ mips64el（龙芯 MIPS64el）+ sw64（申威）** 五套程序和桌面窗口脚本，**同一份脚本可在这些架构上直接运行**；构建同时生成 `dist/usb-ai-agent.desktop`，与脚本放在 U 盘同一目录即可双击启动，不依赖固定挂载路径。
 - **默认独立桌面窗口（无 WebKit2 也能开窗）**：优先用 GTK 3 + WebKit2 嵌入现有网页界面；如果目标机没有 WebKit2 或 Python3，自动改用系统浏览器的独立应用窗口模式 —— Chromium 系浏览器使用 `--app`（无标签栏、无地址栏的独立窗口），只装了 Firefox 时使用专用 profile 隐藏工具栏打开独立窗口，**无需额外安装 WebKit2**。默认 800×600、可自由缩放；支持深色 / 浅色主题一键切换；字体与字号跟随系统设置。
 - **三种使用方式**：桌面应用窗口（默认，`-app`）、终端 CLI（`-cli`）、浏览器网页（`-web`）；桌面窗口优先 WebKit2，缺失时自动使用系统浏览器独立窗口，只有无图形桌面或完全没有可用浏览器时才回退普通浏览器/CLI。
 - **多种模型与协议**：内置 DeepSeek、智谱 GLM、Kimi、通义千问、OpenAI GPT、xAI Grok、Anthropic Claude、Ollama 预设，支持 OpenAI 兼容（`/chat/completions`）与 Anthropic Messages（`/v1/messages`）两种格式，均可自定义 Base URL / 模型 / 中转网关。
@@ -137,14 +137,15 @@ sudo apt install python3 python3-gi gir1.2-gtk-3.0 libwebkit2gtk-4.1-0
 
 ## 快速开始
 
-### 方式 A：单文件版（推荐，U 盘只放一个文件）
+### 方式 A：单文件版（推荐）+ .desktop 桌面图标
 
-把构建产物 `dist/usb-ai-agent.sh` 复制到 U 盘任意目录（例如 U 盘根目录），直接执行：
+把构建产物 `dist/usb-ai-agent.sh` 与 `dist/usb-ai-agent.desktop` 复制到 U 盘**同一目录**（例如 U 盘根目录）。之后可以直接在文件管理器里双击 `usb-ai-agent.desktop` 打开桌面窗口，也可以终端执行：
 
 ```bash
 cd /media/kylin/USB        # 替换为你的 U 盘挂载目录
-chmod +x usb-ai-agent.sh   # 如果复制后丢失执行权限
+chmod +x usb-ai-agent.sh usb-ai-agent.desktop   # 如果复制后丢失执行权限
 ./usb-ai-agent.sh          # 默认：打开桌面应用窗口（无 WebKit2 自动切换浏览器独立窗口）
+./usb-ai-agent.sh --install-desktop  # 在本目录生成/重写 usb-ai-agent.desktop 并标记信任
 ./usb-ai-agent.sh -cli     # 终端交互模式
 ./usb-ai-agent.sh -cli "检查网络"   # 终端单次执行一句话后退出
 ./usb-ai-agent.sh -web     # 浏览器网页模式
@@ -152,11 +153,14 @@ chmod +x usb-ai-agent.sh   # 如果复制后丢失执行权限
 ./usb-ai-agent.sh -h       # 查看帮助
 ```
 
-首次运行（或更新版本后再次运行）会在脚本同级目录自动生成隐藏目录 `.usb-ai-agent/`：
+> `usb-ai-agent.desktop` 通过桌面规范字段码 `%k` 定位自身所在目录，因此 U 盘在不同机器上挂载为不同路径也不需要改路径。若文件管理器首次提示“不受信任的启动器”，请右键选择“允许启动 / 信任并启动”（`--install-desktop` 也会尝试写入 `metadata::trusted` 并设置可执行权限）；部分桌面环境需要在右键属性中勾选“允许作为程序执行”。
+
+首次运行（或更新版本后再次运行）会在脚本同级目录自动生成隐藏目录 `.usb-ai-agent/`，并在缺少桌面启动器时补一份 `usb-ai-agent.desktop`：
 
 ```
 U盘目录/
-├─ usb-ai-agent.sh              # 只需要复制这一个文件
+├─ usb-ai-agent.sh              # 单文件自解压启动器
+├─ usb-ai-agent.desktop         # 可选：双击启动的桌面启动器（首次运行也会自动补全）
 └─ .usb-ai-agent/               # 首次运行自动生成（隐藏目录）
    ├─ launch.sh                  # 启动脚本（自动识别 amd64 / arm64 / loong64 / mips64el / sw64）
    ├─ desktop_app.py             # 桌面窗口启动器（GTK WebKit2）
@@ -177,8 +181,8 @@ U盘目录/
       └─ audit.log
 ```
 
-- **升级**：用新版 `usb-ai-agent.sh` 覆盖旧文件后运行即可，版本标记不一致时自动重新解压程序文件，原有 `config.json` 和 `data/` 保留。
-- **卸载 / 重置**：删除 `usb-ai-agent.sh` 与 `.usb-ai-agent/` 即可；只删 `data/` 可清空历史会话和报告，保留配置。
+- **升级**：用新版 `usb-ai-agent.sh` 和 `usb-ai-agent.desktop` 覆盖旧文件后运行即可，版本标记不一致时自动重新解压程序文件，原有 `config.json` 和 `data/` 保留。
+- **卸载 / 重置**：删除 `usb-ai-agent.sh`、`usb-ai-agent.desktop` 与 `.usb-ai-agent/` 即可；只删 `data/` 可清空历史会话和报告，保留配置。
 - **U 盘要求**：建议 exFAT（Windows/macOS/Linux 通用）或 FAT32；挂载需可写且允许执行（不能是 `noexec`）；解压后运行文件约 34MB，建议预留 40MB 以上空间。
 - **注意事项**：脚本依赖 `awk`、`tail`、`tar`、`gzip` 等基础命令，极简系统若缺少这些命令，可改用目录版解压后直接运行 `bin/` 下的二进制。
 
@@ -188,14 +192,17 @@ U盘目录/
 
 ```bash
 cd /path/to/usb-ai-agent
-chmod +x launch.sh desktop_app.py bin/*   # 若权限丢失
+chmod +x launch.sh desktop_app.py bin/* usb-ai-agent.desktop   # 若权限丢失
 ./launch.sh                               # 默认打开桌面应用窗口（无 WebKit2 自动切换浏览器独立窗口）
+./launch.sh --install-desktop             # 生成/重写并标记信任 usb-ai-agent.desktop
 ./launch.sh -cli                          # 终端交互模式
 ./launch.sh -cli "检查网络"                # 终端单次执行
 ./launch.sh -web                          # 浏览器网页模式
 ```
 
-在源码目录（`/home/kylin/code/usb-ai-agent`）也可执行 `./build.sh` 后直接运行 `./launch.sh`。
+目录版 `dist/usb-ai-agent/` 内同样自带 `usb-ai-agent.desktop`，复制整个目录到 U 盘后可直接双击该文件启动，不依赖固定挂载路径。
+
+在项目源码目录也可执行 `./build.sh` 后直接运行 `./launch.sh`。
 
 ### 方式 C：没有真实 API Key？用本地 Mock 自测
 
@@ -448,14 +455,14 @@ python3 dev/mockllm.py --port 18080
 - **思考过程显示**：每条回复的思考过程默认折叠，点击“思考过程”右侧的“展开 / 收起”可单独打开或关闭；设置弹窗“思考过程显示”可选择折叠显示（默认）、默认展开或隐藏思考过程，保存到 `config.json` 的 `reasoningMode`。
 - **模型默认参数**：设置弹窗新增“模型默认参数（上下文与输出）”区域，切换服务商 / 模型自动填入模型默认的上下文窗口（tokens）与最大输出（tokens），支持手动修改和“恢复模型默认”。
 - **多模型管理**：设置弹窗顶部以卡片并列展示已配置的多个模型，可添加、编辑、复制、删除并设置当前模型；卡片实时显示名称、服务商/模型、接口地址与“使用中”/“未填 Key”提示；右上角模型徽标展开模型菜单可查看全部模型并一键切换当前使用模型。每个模型可配置独立的服务商、API 格式、Base URL、API Key、模型名称与上下文/输出参数。设置弹窗会提示未保存修改，关闭前确认是否放弃；切换服务商/接口参数后会重置旧连接测试结果与已拉取模型列表。
-- **会话与消息操作**：左侧历史会话支持右键重命名、删除；用户消息支持右击或点击“编辑”后修改并重新发送（会从该消息处截断后续回复重新生成），也可一键复制消息内容。编辑消息会保留原消息的附件。
+- **会话与消息操作**：左侧历史会话支持标题搜索、右键重命名、删除；用户消息支持右击或点击“编辑”后修改并重新发送（会从该消息处截断后续回复重新生成），也可一键复制消息内容；助手回复支持复制与“重新生成”（会确认后重新发送本轮提问）。切换会话或新建对话时，会分别保留/恢复各自的输入框草稿与未发送附件。编辑消息会保留原消息的附件。
 - **图片与文件附件**：输入框左侧回形针可选择图片或文本文件，也支持拖拽到输入区/消息区、按 Ctrl+V 直接粘贴剪贴板内容；桌面窗口可粘贴截图或浏览器复制的图片数据，以及从文件管理器复制的图片/文本/日志/代码文件（支持一次复制多个本地文件），浏览器模式支持浏览器提供的图片/文件剪贴板数据；在非设置弹窗的任意位置均可 Ctrl+V 粘贴附件。最多 5 个附件、总大小不超过 20MB。支持 PNG / JPG / GIF / WEBP 图片（单张 ≤ 8MB，通过 OpenAI `image_url` 或 Anthropic `image` 多模态块发送，需模型支持视觉）以及 UTF-8 文本/日志/配置/代码文件（单个 ≤ 1MB，内容随消息内联发送，超长会自动截断到约 120KB）；附件保存在 `data/attachments/`，会话历史可回看图片缩略图与文件卡片，删除会话会同步清理附件。
 - **模型思考强度**：右上角“思考”下拉框和设置弹窗均可选择 `默认 / 低 / 中 / 高 / 最高（Max）`，实时保存到 `config.json` 的 `reasoningEffort`；OpenAI 兼容接口发送 `reasoning_effort`，Anthropic 接口按强度启用 `thinking` 预算，`默认` 不附加参数以兼容不支持该能力的模型。
 - **多会话并行与后台运行**：发送第一条消息后当前会话会立即出现在左侧并高亮；任务执行中仍可点击“新对话”或切换到其他会话，原任务在后台继续运行，侧边栏显示“运行中”/“待确认”。切回后台会话可恢复实时输出并单独停止该会话任务；后台会话需要工具确认时会在侧边栏提示并弹窗提醒。
 - **回答中排队与立即引导**：回答或任务执行过程中输入框仍可继续发送——按 Enter 或点击“排队”会把新问题按顺序加入当前会话的排队气泡（虚线“排队中”提示，可单独取消），当前回答结束后自动依次发送；按 Ctrl+Enter 或点击“立即引导”会强制中断当前回答/工具执行，并把引导消息优先于已有排队消息立即发送。切换到其他会话时排队消息仍在原会话后台继续执行；“停止”会中止当前任务并清空该会话的排队消息。
 - **数据目录快捷打开**：侧边栏底部数据目录区域支持右键“打开数据目录 / 报告目录 / U 盘根目录”，调用系统文件管理器打开对应目录（需要图形桌面）。
 - **工具调用轮数**：默认 0 表示不限制，模型可以持续调用工具直到完成任务或用户点击“停止”；高级设置中仍可填写正数上限（1–10000）。
-- **界面功能**：左侧历史会话列表与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件（按钮、拖拽、Ctrl+V 粘贴）；回答中排队消息与立即引导；消息区向上翻动时右下角“回到底部”箭头按钮（上翻阅读期间有新输出时显示新内容提示点，支持 End / Ctrl+End 快捷键，触控目标 44px）；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型卡片管理、服务商预设、API 格式、可筛选的已拉取模型列表、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等，修改后提示未保存并确认关闭）；保存/读取路径提示。
+- **界面功能**：左侧历史会话列表、标题搜索与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件（按钮、拖拽、Ctrl+V 粘贴）；回答中排队消息与立即引导；消息区向上翻动时右下角“回到底部”箭头按钮（上翻阅读期间有新输出时显示新内容提示点，支持 End / Ctrl+End 快捷键，触控目标 44px）；助手消息复制与重新生成、按会话隔离的草稿保留；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型卡片管理、服务商预设、API 格式、可筛选的已拉取模型列表、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等，修改后提示未保存并确认关闭）；保存/读取路径提示。
 - **渲染兼容与性能**：启动时自动选择渲染模式——Wayland 会话 + 可用的 `/dev/dri/renderD*` GPU 节点 + WebKitGTK ≥ 2.42 时使用 Wayland 原生后端 + 硬件加速（性能模式），避免高分屏缩放时软件渲染/XWayland 卡顿；旧版 WebKitGTK 4.0/2.38 或 X11 环境使用 X11 + 软件渲染兼容模式，并自动关闭径向渐变、阴影、过渡与动画（`reduce-effects`）以规避闪烁/白块并降低 CPU 占用。可用环境变量 `USB_AI_AGENT_RENDER_MODE=auto|performance|compatible`、`USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0` 强制覆盖，启动日志会输出实际渲染模式。
 - **Linux 界面缩放适配**：自动读取系统界面缩放（支持 UKUI/Kylin 的 XSETTINGS 浮点缩放与 kylin-wlcom 输出缩放，覆盖 100% / 125% / 150% / 175% / 200% 等；兼容 GNOME/MATE 缩放设置、Xft DPI 与 GDK_SCALE）；当 GTK/WebKit 设备缩放与系统分数缩放不一致时，通过 WebView 页面缩放与窗口逻辑尺寸补偿，让文字、图标、边距、侧边栏与整体布局一起按系统比例缩放且不重复放大；系统缩放或字体设置变化时实时刷新；可用环境变量 `USB_AI_AGENT_UI_SCALE=auto|1.25|150%` 强制覆盖，启动日志会输出系统缩放、GTK 设备缩放与页面缩放。
 - **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口，并刷新 `hicolor/icon-theme.cache`（无更新工具时删除旧缓存让图标主题重新扫描），同时为 GTK 窗口设置 `icon-name` 与 `icon-from-file`，避免 Wayland/UKUI/GNOME 任务栏或窗口标题栏左上角因匹配不到 desktop 文件/旧图标缓存而显示 Python 图标。
@@ -512,9 +519,11 @@ bin/
 └─ usb-ai-agent-linux-sw64
 dist/
 ├─ usb-ai-agent.sh                     # 【推荐】单文件自解压启动器（约 13MB）
+├─ usb-ai-agent.desktop                # 【U 盘双击启动】便携桌面启动器，与脚本放在同一目录
 ├─ usb-ai-agent/                       # 目录版（约 34MB，已解压）
 │  ├─ launch.sh
 │  ├─ desktop_app.py
+│  ├─ usb-ai-agent.desktop             # 目录版内置桌面启动器
 │  ├─ app/{icon.png,typelibs/}
 │  ├─ bin/{usb-ai-agent-linux-amd64,usb-ai-agent-linux-arm64,usb-ai-agent-linux-loong64,usb-ai-agent-linux-mips64el,usb-ai-agent-linux-sw64}
 │  ├─ README.md
@@ -532,7 +541,7 @@ dist/
 
 ## Debian / 麒麟平台打包
 
-仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-13`（见 `debian/changelog`）：
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-14`（见 `debian/changelog`）：
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
@@ -562,6 +571,7 @@ dpkg-buildpackage -S -us -uc
 - `0.1.5-11` 消息区向上翻动上下文时显示右下角悬浮向下箭头按钮，点击可快速回到底部最新消息；仍在底部时自动隐藏。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9/0.1.5-10/0.1.5-11 均需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-12` 完善消息滚动交互：用户上翻阅读历史期间流式输出/新消息到达时，回到底部箭头显示脉冲“新内容”提示点且不强行抢滚动；统一自动跟随与按钮显示阈值，回到阈值内自动清除提示；支持焦点不在输入框时按 `End` / `Ctrl+End` 快速回到底部，补充键盘焦点样式与移动端 44px 触控尺寸。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-12 均需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-13` 完善模型配置交互：拉取模型后显示可筛选的搜索选择列表（支持关键字过滤、点击选择、Enter 选择首项、Esc/点击外部收起、重新拉取与按钮展开/收起），模型输入/卡片/参数实时联动并在修改地址、API 格式或 Key 后重置旧模型列表；新增模型配置复制、远程接口“未填 Key”卡片提醒、编辑连接参数后清除过期测试结果、服务商切换清空 Key 的提示（含自定义接口）；设置弹窗新增“有未保存的修改”提示，点击取消/关闭/遮罩或按 Esc 时弹窗确认是否放弃修改，保存成功后正常关闭。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-13 均需在平台重新编译 `.deb` 后更新二进制。
+- `0.1.5-14` 新增 U 盘 `.desktop` 桌面启动器：`build.sh` 生成便携 `dist/usb-ai-agent.desktop`（通过 `%k` 定位自身目录，自动调用同目录的 `usb-ai-agent.sh` 或 `launch.sh`，适配任意 U 盘挂载路径），目录版内置同名启动器，单文件版与 `launch.sh` 均支持 `--install-desktop` 生成/重写并尝试标记信任（单文件版首次运行缺少启动器时自动补全）；聊天交互补充助手回复复制与带确认的“重新生成”、按会话隔离的输入框草稿及附件恢复、侧边栏历史会话标题搜索。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-14 均需在平台重新编译 `.deb` 后更新二进制。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -592,7 +602,7 @@ dpkg-buildpackage -S -us -uc
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
 | `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（amd64/arm64/loong64/sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
-| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-13` |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-14` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |
@@ -632,6 +642,9 @@ A：脚本本身是架构无关的 bash 自解压器，内置 `linux/amd64`、`l
 
 **Q：五个架构的二进制从哪来？本机需要安装 Go 才能构建单文件脚本吗？**
 A：不需要。`prebuilt/` 已放入 amd64/arm64/loong64/mips64el/sw64 的平台预编译静态二进制（amd64/arm64/loong64/sw64 来自 0.1.5-8 `.deb`，mips64el 暂为 0.1.5-7 `.deb`；Go 版本分别为 amd64/arm64/mips64el go1.13.8、loong64 go1.15.6、sw64 go1.18.7 sw1.0.0-SP.1），并附 `prebuilt/SHA256SUMS` 校验值；直接执行 `./build.sh` 即会打包它们生成 `dist/usb-ai-agent.sh`。如需重新从源码编译，可执行 `REBUILD_FROM_SOURCE=1 ./build.sh`（需要本地 Go ≥ 1.13，支持 amd64/arm64/loong64/mips64el；sw64 仍需平台预编译产物或 `SW64_BIN` 指定）。
+
+**Q：怎么在 U 盘里直接双击 .desktop 启动？提示“不受信任的启动器”怎么办？**
+A：把 `dist/usb-ai-agent.sh` 和 `dist/usb-ai-agent.desktop` 复制到 U 盘同一目录，确保 `usb-ai-agent.desktop` 有可执行权限（`chmod +x usb-ai-agent.desktop`），然后双击即可；它用 `%k` 自动定位自身目录，不依赖 U 盘挂载路径。若文件管理器首次提示“不受信任的启动器”，请右键选择“允许启动 / 信任并启动”（Kylin/UKUI/GNOME/Peony 等可能提示一次）；也可以在终端执行 `./usb-ai-agent.sh --install-desktop`（目录版为 `./launch.sh --install-desktop`），脚本会重写启动器、设置可执行位并尝试通过 `gio set metadata::trusted true` 标记信任。U 盘需可写且不能以 `noexec` 挂载；exFAT/FAT32 若无法保留权限，请按上述方式在目标机器上执行一次 `--install-desktop` 或重新 `chmod +x`。
 
 **Q：需要把整个项目文件夹放到 U 盘吗？会不会太大？**
 A：不需要。U 盘只需要放 `dist/usb-ai-agent.sh` 一个文件（约 13MB），它内置 amd64/arm64/loong64/mips64el/sw64 五架构程序、桌面窗口脚本和 WebKit2 typelib；首次运行自动在同目录生成隐藏目录 `.usb-ai-agent/`（解压后约 34MB，含程序、配置与会话数据）。也可以改用目录版 `dist/usb-ai-agent/`（约 34MB）。源码、测试、`dev/`、`web/`、打包中间文件都不需要放。

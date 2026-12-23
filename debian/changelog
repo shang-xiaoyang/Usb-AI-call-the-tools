@@ -1,3 +1,16 @@
+usb-ai-agent (0.1.5-14) unstable; urgency=medium
+
+  * Add U-disk .desktop launcher support: build generates a portable
+    usb-ai-agent.desktop (self-locating via %k, works on any mount path and
+    launches usb-ai-agent.sh or launch.sh), and both the single-file launcher
+    and directory launch.sh support --install-desktop to create/chmod/trust a
+    desktop entry (first normal single-file run also creates one if missing).
+  * Add assistant reply actions (copy and regenerate last reply with confirm),
+    per-session composer drafts (text and attachments preserved when switching
+    conversations, with new-chat isolation), and sidebar history search.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Wed, 23 Dec 2026 10:30:00 +0800
+
 usb-ai-agent (0.1.5-13) unstable; urgency=medium
 
   * Polish model configuration flow: after fetching models show a visible

@@ -38,6 +38,8 @@
     live: null,
     pendingConfirm: null,
     hasNewContent: false,
+    drafts: new Map(),
+    sessionQuery: '',
     runs: new Map(),
     draftRun: null,
     currentRun: null,
@@ -330,6 +332,32 @@
     renderAttachmentBar();
     const input = $('fileInput');
     if (input) input.value = '';
+  }
+
+  function draftKey() {
+    return state.sessionId ? 's:' + state.sessionId : '__new__';
+  }
+
+  function saveCurrentDraft() {
+    const input = $('input');
+    const text = input ? input.value : '';
+    const key = draftKey();
+    if (!text && !state.attachments.length) {
+      state.drafts.delete(key);
+      return;
+    }
+    state.drafts.set(key, { text: text, attachments: state.attachments.slice() });
+  }
+
+  function restoreDraft(key) {
+    const draft = state.drafts.get(key);
+    const input = $('input');
+    if (input) input.value = draft ? draft.text : '';
+    state.attachments = draft && Array.isArray(draft.attachments) ? draft.attachments.slice() : [];
+    renderAttachmentBar();
+    const fileInput = $('fileInput');
+    if (fileInput) fileInput.value = '';
+    autoResize();
   }
 
   async function addFiles(fileList) {
@@ -1025,7 +1053,26 @@
     return { ok: !failed, denied, output: content, durationMs: 0 };
   }
 
-  function appendAssistantFromMessage(m, toolResults) {
+  function regenerateLastReply(userIndex) {
+    if (state.running) {
+      toast('任务执行中，请先等待完成或点击“停止”');
+      return;
+    }
+    const msg = state.messages[userIndex];
+    if (!msg || msg.role !== 'user') return;
+    if (!String(msg.content || '').trim() && !(msg.attachments && msg.attachments.length)) return;
+    openActionConfirm({
+      title: '重新生成回复',
+      message: '将丢弃当前回复及本轮之后的对话，并重新发送上一条提问；若本轮调用过工具，模型可能再次执行相关操作。',
+      confirmText: '重新生成',
+      onConfirm: () => {
+        sendMessage(msg.content || '', { editIndex: userIndex });
+      },
+    });
+  }
+
+  function appendAssistantFromMessage(m, toolResults, opts) {
+    opts = opts || {};
     const row = document.createElement('div');
     row.className = 'msg assistant';
     const avatar = document.createElement('div');
@@ -1055,6 +1102,49 @@
       }
       main.appendChild(tools);
     }
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions assistant-actions';
+    if (m.content) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'msg-action-btn';
+      copyBtn.textContent = '复制';
+      copyBtn.title = '复制这条回复';
+      copyBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const ok = await copyTextToClipboard(m.content);
+        if (ok) toast('已复制回复');
+      });
+      actions.appendChild(copyBtn);
+    }
+    if (opts.onRegenerate) {
+      const regenBtn = document.createElement('button');
+      regenBtn.type = 'button';
+      regenBtn.className = 'msg-action-btn';
+      regenBtn.textContent = '重新生成';
+      regenBtn.title = '重新发送上一条提问并生成新回复';
+      regenBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        opts.onRegenerate();
+      });
+      actions.appendChild(regenBtn);
+    }
+    if (actions.children.length) main.appendChild(actions);
+    if (m.content || opts.onRegenerate) {
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const items = [];
+        if (m.content) {
+          items.push({ label: '复制回复', onClick: async () => {
+            const ok = await copyTextToClipboard(m.content);
+            if (ok) toast('已复制回复');
+          } });
+        }
+        if (opts.onRegenerate) items.push({ label: '重新生成回复', onClick: opts.onRegenerate });
+        showContextMenu(e.clientX, e.clientY, items);
+      });
+    }
     row.append(avatar, main);
     $('messages').appendChild(row);
     scrollToBottom();
@@ -1074,10 +1164,27 @@
     for (const m of state.messages) {
       if (m.role === 'tool') toolResults[m.tool_call_id] = m;
     }
+    let lastUserIndex = -1;
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      if (state.messages[i].role === 'user') {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    let regenerateIndex = -1;
+    if (lastUserIndex >= 0) {
+      for (let i = lastUserIndex + 1; i < state.messages.length; i++) {
+        if (state.messages[i].role === 'assistant') regenerateIndex = i;
+      }
+    }
     for (let mi = 0; mi < state.messages.length; mi++) {
       const m = state.messages[mi];
       if (m.role === 'user') appendUserBubble(m.content, { index: mi, attachments: attachmentDisplayList(m.attachments || []) });
-      else if (m.role === 'assistant') appendAssistantFromMessage(m, toolResults);
+      else if (m.role === 'assistant') {
+        appendAssistantFromMessage(m, toolResults, mi === regenerateIndex && lastUserIndex >= 0
+          ? { onRegenerate: () => regenerateLastReply(lastUserIndex) }
+          : null);
+      }
     }
     scrollToBottom(true);
   }
@@ -1247,7 +1354,12 @@
           if (state.draftRun === run) state.draftRun = null;
           if (viewing && state.currentRun === run) {
             if (!state.sessionId || state.sessionId === run.sessionId) {
+              const wasNewDraft = !state.sessionId;
               state.sessionId = run.sessionId;
+              if (wasNewDraft && state.drafts.has('__new__')) {
+                state.drafts.set('s:' + run.sessionId, state.drafts.get('__new__'));
+                state.drafts.delete('__new__');
+              }
               if (ev.title) state.sessionTitle = ev.title;
               $('chatTitle').textContent = state.sessionTitle || '新对话';
             }
@@ -1561,20 +1673,31 @@
   function renderSessions() {
     const list = $('sessionList');
     list.innerHTML = '';
-    const sessions = state.sessions.slice();
+    const allSessions = state.sessions.slice();
     // 对话刚创建/刚开始发送时，服务端列表刷新可能尚未返回，先显示当前会话占位项
-    if (state.sessionId && !sessions.some((s) => s.id === state.sessionId)) {
-      sessions.unshift({
+    if (state.sessionId && !allSessions.some((s) => s.id === state.sessionId)) {
+      allSessions.unshift({
         id: state.sessionId,
         title: state.sessionTitle || '当前对话',
         updatedAt: Date.now(),
         messageCount: state.messages.length,
       });
     }
-    if (!sessions.length) {
+    if (!allSessions.length) {
       const empty = document.createElement('div');
       empty.className = 'session-empty';
       empty.textContent = '还没有历史会话。发出第一条排查指令后，对话会自动保存到 U 盘。';
+      list.appendChild(empty);
+      return;
+    }
+    const keyword = String(state.sessionQuery || '').trim().toLowerCase();
+    const sessions = keyword
+      ? allSessions.filter((s) => String(s.title || '历史对话').toLowerCase().indexOf(keyword) >= 0)
+      : allSessions;
+    if (!sessions.length) {
+      const empty = document.createElement('div');
+      empty.className = 'session-empty';
+      empty.textContent = `没有找到包含“${state.sessionQuery.trim()}”的历史会话。`;
       list.appendChild(empty);
       return;
     }
@@ -1685,6 +1808,7 @@
       onConfirm: async () => {
         try {
           await api('/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE' });
+          state.drafts.delete('s:' + s.id);
           if (state.sessionId === s.id) {
             state.viewToken++;
             state.sessionId = null;
@@ -1693,6 +1817,7 @@
             state.currentRun = null;
             state.running = false;
             resetLiveView();
+            restoreDraft(draftKey());
             setRunningUI(false);
             $('chatTitle').textContent = '新对话';
             renderMessages();
@@ -1721,14 +1846,15 @@
   }
 
   function applySessionView(s, run) {
+    saveCurrentDraft();
     closeConfirm();
     resetLiveView();
-    resetAttachments();
     state.sessionId = s.id;
     state.sessionTitle = s.title || '';
     state.messages = s.messages || [];
     state.currentRun = run || null;
     state.running = !!(run && run.running);
+    restoreDraft(draftKey());
     $('chatTitle').textContent = state.sessionTitle || '历史对话';
     renderMessages();
     if (run && run.running) {
@@ -1785,16 +1911,17 @@
   }
 
   function newChat() {
+    saveCurrentDraft();
     state.viewToken++;
     closeConfirm();
     resetLiveView();
-    resetAttachments();
     state.sessionId = null;
     state.sessionTitle = '';
     state.messages = [];
     state.currentRun = null;
     state.draftRun = null;
     state.running = false;
+    restoreDraft(draftKey());
     setRunningUI(false);
     $('chatTitle').textContent = '新对话';
     renderMessages();
@@ -2013,6 +2140,7 @@
     else run.queue.push(item);
     resetAttachments();
     input.value = '';
+    state.drafts.delete(draftKey());
     autoResize();
     renderQueueBubbles(run);
     scrollToBottom(true);
@@ -2210,9 +2338,10 @@
     appendUserBubble(text, { index: userIndex, attachments: localAtts });
     state.messages.push({ role: 'user', content: text, attachments: localAtts, ts: Date.now() });
     run.messages = state.messages.slice();
-    if (!fromQueue) {
-      if (editIndex === null) resetAttachments();
+    if (!fromQueue && editIndex === null) {
+      resetAttachments();
       $('input').value = '';
+      state.drafts.delete(draftKey());
       autoResize();
     }
     renderQueueBubbles(run);
@@ -3392,6 +3521,22 @@
         }
       } catch (_) {}
     });
+
+    if ($('sessionSearch')) {
+      $('sessionSearch').addEventListener('input', () => {
+        state.sessionQuery = $('sessionSearch').value || '';
+        renderSessions();
+      });
+      $('sessionSearch').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && e.target.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.target.value = '';
+          state.sessionQuery = '';
+          renderSessions();
+        }
+      });
+    }
 
     $('modeSelect').addEventListener('change', async () => {
       const prev = state.cfg ? state.cfg.permissionMode : 'ask';

@@ -22,6 +22,7 @@ U盘 AI 诊断助手启动脚本
   ./launch.sh -cli            终端交互模式（不打开窗口）
   ./launch.sh -cli "问题"     终端里单次执行一句话后退出
   ./launch.sh -web            浏览器网页模式（可追加 -port 7790 -no-open）
+  ./launch.sh --install-desktop  在本目录生成 usb-ai-agent.desktop 桌面启动器
   ./launch.sh -version        显示版本号
   ./launch.sh -h              显示帮助
 
@@ -54,16 +55,54 @@ case "$(uname -m)" in
 esac
 
 MODE="app"
+INSTALL_DESKTOP=0
 REST=()
 for arg in "$@"; do
   case "$arg" in
     -app|--app|-desktop|--desktop|-gui|--gui) MODE="app" ;;
     -cli|--cli) MODE="cli" ;;
     -web|--web|-browser|--browser) MODE="web" ;;
+    --install-desktop|--create-desktop|--desktop-file) INSTALL_DESKTOP=1 ;;
     -h|--help) usage; exit 0 ;;
     *) REST+=("$arg") ;;
   esac
 done
+
+install_desktop_file() {
+  local target="$DIR/usb-ai-agent.desktop"
+  local tmp="$target.tmp.$$"
+  if [ ! -w "$DIR" ]; then
+    echo "无法写入桌面启动器：目录不可写 $DIR" >&2
+    return 1
+  fi
+  cat > "$tmp" <<'DESKTOP_EOF'
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=U盘 AI 诊断助手
+Name[en_US]=USB AI Diagnostic Assistant
+Comment=Portable Linux AI troubleshooting assistant
+Comment[zh_CN]=U盘 Linux AI 现场排查助手
+Exec=/bin/sh -c "p=\\"\\$1\\"; p=\\"\\${p#file://}\\"; d=\\$(dirname \\"\\$p\\"); if [ -x \\"\\$d/usb-ai-agent.sh\\" ]; then exec \\"\\$d/usb-ai-agent.sh\\"; elif [ -x \\"\\$d/launch.sh\\" ]; then exec \\"\\$d/launch.sh\\"; elif [ -x \\"\\$d/usb-ai-agent/launch.sh\\" ]; then exec \\"\\$d/usb-ai-agent/launch.sh\\"; fi" _ %k
+Icon=usb-ai-agent
+Terminal=false
+Categories=System;Utility;Monitor;
+StartupNotify=true
+StartupWMClass=usb-ai-agent
+DESKTOP_EOF
+  chmod +x "$tmp"
+  mv -f "$tmp" "$target"
+  if command -v gio >/dev/null 2>&1; then
+    gio set "$target" metadata::trusted true 2>/dev/null || true
+  fi
+  echo "已生成桌面启动器: $target"
+  echo "如文件管理器首次提示“不受信任的启动器”，请选择“允许启动/信任并启动”，之后可直接双击打开。"
+}
+
+if [ "$INSTALL_DESKTOP" = "1" ]; then
+  install_desktop_file
+  exit 0
+fi
 
 BIN="$DIR/bin/usb-ai-agent-linux-$ARCH"
 HOME_DIR="${USB_AGENT_HOME:-$DIR}"

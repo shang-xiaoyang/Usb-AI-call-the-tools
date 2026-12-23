@@ -318,6 +318,9 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   padding: 16px 6px 7px;
 }
 
+.session-search-wrap { padding: 0 2px 7px; }
+.session-search { padding: 6px 8px; font-size: 0.71875rem; border-radius: 7px; }
+
 .session-list {
   flex: 1;
   min-height: 0;
@@ -841,6 +844,8 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .msg-attachment-file::before { content: "📄"; flex: 0 0 auto; }
 .msg-actions { display: flex; gap: 4px; opacity: 0.65; transition: opacity 0.12s; }
 .msg.user:hover .msg-actions, .msg.user:focus-within .msg-actions { opacity: 1; }
+.msg.assistant .msg-actions { margin-top: 5px; opacity: 0.55; }
+.msg.assistant:hover .msg-actions, .msg.assistant:focus-within .msg-actions { opacity: 1; }
 .msg-action-btn {
   padding: 1px 6px;
   border-radius: 5px;

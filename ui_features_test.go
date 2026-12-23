@@ -415,6 +415,60 @@ func TestWebAssetsIncludeClipboardPasteBridge(t *testing.T) {
 	}
 }
 
+func TestWebAssetsIncludeChatPolish(t *testing.T) {
+	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
+	checks := []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{`id="sessionSearch"`, "搜索历史会话"}},
+		{"/app.js", []string{"regenerateLastReply", "重新生成回复", "saveCurrentDraft", "restoreDraft", "sessionQuery", "assistant-actions", "已复制回复"}},
+		{"/style.css", []string{".session-search", ".msg.assistant .msg-actions"}},
+	}
+	for _, c := range checks {
+		resp, err := http.Get(ts.URL + c.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.path, err)
+		}
+		body, _ := ioutil.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s status = %d", c.path, resp.StatusCode)
+		}
+		text := string(body)
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", c.path, want)
+			}
+		}
+	}
+}
+
+func TestUSBPackagingIncludesDesktopLauncher(t *testing.T) {
+	checks := []struct {
+		file string
+		want []string
+	}{
+		{"packaging/usb-ai-agent.desktop.in", []string{"[Desktop Entry]", "Exec=/bin/sh -c", "%k", "usb-ai-agent.sh", "usb-ai-agent/launch.sh", "Icon=usb-ai-agent", "StartupWMClass=usb-ai-agent"}},
+		{"build.sh", []string{"packaging/usb-ai-agent.desktop.in", "dist/usb-ai-agent.desktop", "desktop-file-validate"}},
+		{"packaging/selfextract.sh.in", []string{"--install-desktop", "install_desktop_file", "usb-ai-agent.desktop", "metadata::trusted"}},
+		{"launch.sh", []string{"--install-desktop", "install_desktop_file", "usb-ai-agent.desktop", "metadata::trusted"}},
+		{"debian/usb-ai-agent.desktop", []string{"Exec=usb-ai-agent", "StartupWMClass=usb-ai-agent"}},
+	}
+	for _, c := range checks {
+		data, err := ioutil.ReadFile(c.file)
+		if err != nil {
+			t.Fatalf("ReadFile %s: %v", c.file, err)
+		}
+		text := string(data)
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", c.file, want)
+			}
+		}
+	}
+}
+
 func TestWebAssetsIncludeFollowupQueueAndSteer(t *testing.T) {
 	_, ts := setupTestApp(t, ModeAsk, "http://127.0.0.1:1", FormatOpenAI)
 	checks := []struct {

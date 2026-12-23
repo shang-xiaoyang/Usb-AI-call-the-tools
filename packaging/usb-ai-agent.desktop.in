@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=U盘 AI 诊断助手
+Name[en_US]=USB AI Diagnostic Assistant
+Comment=Portable Linux AI troubleshooting assistant
+Comment[zh_CN]=U盘 Linux AI 现场排查助手
+Exec=/bin/sh -c "p=\\"\\$1\\"; p=\\"\\${p#file://}\\"; d=\\$(dirname \\"\\$p\\"); if [ -x \\"\\$d/usb-ai-agent.sh\\" ]; then exec \\"\\$d/usb-ai-agent.sh\\"; elif [ -x \\"\\$d/launch.sh\\" ]; then exec \\"\\$d/launch.sh\\"; elif [ -x \\"\\$d/usb-ai-agent/launch.sh\\" ]; then exec \\"\\$d/usb-ai-agent/launch.sh\\"; fi" _ %k
+Icon=usb-ai-agent
+Terminal=false
+Categories=System;Utility;Monitor;
+StartupNotify=true
+StartupWMClass=usb-ai-agent
