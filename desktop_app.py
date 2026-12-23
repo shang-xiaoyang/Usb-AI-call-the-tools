@@ -42,6 +42,9 @@ URL_RE = re.compile(r"http://127\.0\.0\.1:\d+")
 RENDER_MODE = "compatible"
 RENDER_GPU = False
 RENDER_WAYLAND = False
+# GTK 字体 DPI 归一前记录的系统 DPI 缩放（例如 Xft.dpi=144 -> 1.5），
+# 在缺少 UKUI/GNOME 缩放设置的 X11 会话中作为界面缩放回退值。
+SYSTEM_FONT_DPI_SCALE = 1.0
 
 
 def _env_flag(name):
@@ -289,6 +292,80 @@ def _kylin_wlcom_scale(Gdk=None):
         return None
 
 
+def neutralize_font_dpi(Gdk=None):
+    """把 GTK 字体 DPI 归一为 96，避免 WebKitGTK 再次按 DPI 放大网页字号。
+
+    WebKitGTK 会根据 gtk-xft-dpi 额外放大 CSS 字号（例如 Xft.dpi=144 时
+    显式 font-size:16px 会被按 24px 渲染），而窗口/布局仍按 CSS 像素排列，
+    这会在 125%/150% 等 X11 缩放下造成文字与布局错位。这里先把原始 DPI
+    比例记录到 SYSTEM_FONT_DPI_SCALE，供 system_ui_scale() 作为缩放回退值，
+    再把 gtk-xft-dpi 归一为 96，让界面整体缩放统一由 WebView 页面缩放完成；
+    同时监听系统 DPI 变化，避免其他组件重新写回非 96 的 DPI。
+    """
+    global SYSTEM_FONT_DPI_SCALE
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+
+        st = Gtk.Settings.get_default()
+        if st is None:
+            return
+
+        def raw_dpi_value():
+            try:
+                raw = st.get_property("gtk-xft-dpi")
+                if raw and raw > 0:
+                    return float(raw) / 1024.0
+            except Exception:
+                pass
+            if Gdk is not None:
+                try:
+                    screen = Gdk.Screen.get_default()
+                    res = screen.get_resolution() if screen is not None else 0
+                    if res and res > 0:
+                        return float(res)
+                except Exception:
+                    pass
+            return 0.0
+
+        state = {"busy": False, "suppress_until": 0.0}
+
+        def apply_neutralized(*_args):
+            global SYSTEM_FONT_DPI_SCALE
+            if state["busy"]:
+                return
+            try:
+                dpi = raw_dpi_value()
+                if dpi < 48.0 or dpi > 384.0:
+                    return
+                if abs(dpi - 96.0) > 0.5:
+                    ratio = max(0.5, min(dpi / 96.0, 4.0))
+                    SYSTEM_FONT_DPI_SCALE = ratio
+                    # GTK 在 set_property 后还会再派发一次 notify（此时读到 96），
+                    # 短暂忽略这次内部写回产生的通知，避免误把已记录的缩放清回 1。
+                    state["suppress_until"] = time.monotonic() + 0.5
+                    state["busy"] = True
+                    try:
+                        st.set_property("gtk-xft-dpi", 96 * 1024)
+                    finally:
+                        state["busy"] = False
+                    log("系统字体 DPI = %.0f，已归一为 96（由页面缩放统一处理，缩放 %.2fx）" % (dpi, ratio))
+                elif time.monotonic() >= state["suppress_until"]:
+                    SYSTEM_FONT_DPI_SCALE = 1.0
+            except Exception:
+                pass
+
+        apply_neutralized()
+        try:
+            st.connect("notify::gtk-xft-dpi", apply_neutralized)
+        except Exception:
+            pass
+    except Exception as exc:
+        log("归一字体 DPI 失败：%s" % exc)
+
+
 def _text_scaling_factor():
     """系统字体缩放（显示缩放由页面缩放单独处理，避免重复放大）。"""
     for schema, key in (
@@ -331,11 +408,9 @@ def system_ui_scale(device_scale=1.0, Gdk=None):
         val = _gsettings_number(schema, key)
         if val is not None and 0.5 <= val <= 4.0:
             return val
-    dpi = _gtk_xft_dpi()
-    if dpi:
-        dpi_ratio = dpi / 96.0
-        if 0.75 <= dpi_ratio <= 4.0 and abs(dpi_ratio - 1.0) > 0.02:
-            return dpi_ratio
+    dpi_ratio = SYSTEM_FONT_DPI_SCALE
+    if dpi_ratio and 0.5 <= dpi_ratio <= 4.0 and abs(dpi_ratio - 1.0) > 0.02:
+        return float(dpi_ratio)
     if device_scale and device_scale > 0:
         return max(0.5, min(float(device_scale), 4.0))
     return 1.0
@@ -705,12 +780,19 @@ def attach_font_sync(webview, WebKit2, Gtk, Gdk=None, window=None):
                 and abs(float(prev_zoom) - float(zoom)) > 0.001
             ):
                 try:
-                    cw, ch = window.get_size()
-                    if cw > 0 and ch > 0:
-                        ratio = float(zoom) / float(prev_zoom)
-                        nw = max(320, int(round(cw * ratio)))
-                        nh = max(240, int(round(ch * ratio)))
-                        window.resize(nw, nh)
+                    gdkwin = window.get_window()
+                    state = gdkwin.get_state() if gdkwin is not None else 0
+                    skip_resize = bool(
+                        Gdk is not None
+                        and state & (Gdk.WindowState.MAXIMIZED | Gdk.WindowState.FULLSCREEN)
+                    )
+                    if not skip_resize:
+                        cw, ch = window.get_size()
+                        if cw > 0 and ch > 0:
+                            ratio = float(zoom) / float(prev_zoom)
+                            nw = max(320, int(round(cw * ratio)))
+                            nh = max(240, int(round(ch * ratio)))
+                            window.resize(nw, nh)
                 except Exception:
                     pass
             script = font_css_script(family, root_px)
@@ -1269,6 +1351,10 @@ def main():
     except Exception as exc:
         log("初始化图形界面失败：%s" % exc)
         return EXIT_NO_GUI
+
+    # 归一 GTK 字体 DPI（WebKitGTK 会按 gtk-xft-dpi 额外放大 CSS 字号），
+    # 系统界面缩放统一通过页面缩放处理，避免文字与布局双重放大/错位。
+    neutralize_font_dpi(Gdk)
 
     # 启动本地服务（随机空闲端口）
     try:

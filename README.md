@@ -464,7 +464,7 @@ python3 dev/mockllm.py --port 18080
 - **工具调用轮数**：默认 0 表示不限制，模型可以持续调用工具直到完成任务或用户点击“停止”；高级设置中仍可填写正数上限（1–10000）。
 - **界面功能**：左侧历史会话列表、标题搜索与新建对话；右上模型菜单、思考强度与权限选择；顶部权限模式提示条；欢迎页 2×2 排查任务卡片；图片/文件附件（按钮、拖拽、Ctrl+V 粘贴）；回答中排队消息与立即引导；消息区向上翻动时右下角“回到底部”箭头按钮（上翻阅读期间有新输出时显示新内容提示点，支持 End / Ctrl+End 快捷键，触控目标 44px）；助手消息复制与重新生成、按会话隔离的草稿保留；流式回复与思考过程折叠 / 展开 / 隐藏；工具调用状态卡片（可展开输出）；Markdown 渲染与代码块复制；操作确认弹窗；设置弹窗（多模型卡片管理、服务商预设、API 格式、可筛选的已拉取模型列表、测试连接、模型默认上下文与输出、思考过程显示与思考强度、代理、超时、主题等，修改后提示未保存并确认关闭）；保存/读取路径提示。
 - **渲染兼容与性能**：启动时自动选择渲染模式——Wayland 会话 + 可用的 `/dev/dri/renderD*` GPU 节点 + WebKitGTK ≥ 2.42 时使用 Wayland 原生后端 + 硬件加速（性能模式），避免高分屏缩放时软件渲染/XWayland 卡顿；旧版 WebKitGTK 4.0/2.38 或 X11 环境使用 X11 + 软件渲染兼容模式，并自动关闭径向渐变、阴影、过渡与动画（`reduce-effects`）以规避闪烁/白块并降低 CPU 占用。可用环境变量 `USB_AI_AGENT_RENDER_MODE=auto|performance|compatible`、`USB_AI_AGENT_ENABLE_GPU=1/0`、`USB_AI_AGENT_WAYLAND_NATIVE=1/0` 强制覆盖，启动日志会输出实际渲染模式。
-- **Linux 界面缩放适配**：自动读取系统界面缩放（支持 UKUI/Kylin 的 XSETTINGS 浮点缩放与 kylin-wlcom 输出缩放，覆盖 100% / 125% / 150% / 175% / 200% 等；兼容 GNOME/MATE 缩放设置、Xft DPI 与 GDK_SCALE）；当 GTK/WebKit 设备缩放与系统分数缩放不一致时，通过 WebView 页面缩放与窗口逻辑尺寸补偿，让文字、图标、边距、侧边栏与整体布局一起按系统比例缩放且不重复放大；系统缩放或字体设置变化时实时刷新；可用环境变量 `USB_AI_AGENT_UI_SCALE=auto|1.25|150%` 强制覆盖，启动日志会输出系统缩放、GTK 设备缩放与页面缩放。
+- **Linux 界面缩放适配**：自动读取系统界面缩放（支持 UKUI/Kylin 的 XSETTINGS 浮点缩放与 kylin-wlcom 输出缩放，覆盖 100% / 125% / 150% / 175% / 200% 等；兼容 GNOME/MATE 缩放设置、Xft DPI 与 GDK_SCALE）；当 GTK/WebKit 设备缩放与系统分数缩放不一致时，通过 WebView 页面缩放与窗口逻辑尺寸补偿，让文字、图标、边距、侧边栏与整体布局一起按系统比例缩放且不重复放大；启动时记录并归一 GTK 字体 DPI 为 96，避免 WebKitGTK 在 Xft.dpi=120/144 等环境下额外放大 CSS 字号造成文字与布局错位；系统缩放或字体设置变化时实时刷新（窗口最大化/全屏时不会强行改尺寸）；可用环境变量 `USB_AI_AGENT_UI_SCALE=auto|1.25|150%` 强制覆盖，启动日志会输出系统缩放、GTK 设备缩放与页面缩放。
 - **窗口图标**：`app/icon.png`（盾牌图标），替代默认 Python 图标。窗口使用统一的应用 ID / WM_CLASS `usb-ai-agent` 并设置 `StartupWMClass=usb-ai-agent`；源码/U 盘运行时会在 `$XDG_DATA_HOME/applications/usb-ai-agent.desktop` 与用户 hicolor 图标目录补一份用户级桌面入口，并刷新 `hicolor/icon-theme.cache`（无更新工具时删除旧缓存让图标主题重新扫描），同时为 GTK 窗口设置 `icon-name` 与 `icon-from-file`，避免 Wayland/UKUI/GNOME 任务栏或窗口标题栏左上角因匹配不到 desktop 文件/旧图标缓存而显示 Python 图标。
 
 ---
@@ -541,7 +541,7 @@ dist/
 
 ## Debian / 麒麟平台打包
 
-仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-14`（见 `debian/changelog`）：
+仓库根目录包含完整的 `debian/` 打包目录，可用于 Debian / Ubuntu / 麒麟 / UOS 的 Debian 打包平台按各架构（amd64、arm64、loong64、mips64el、sw64）构建 `.deb` 或源码包；当前源码包版本为 `0.1.5-15`（见 `debian/changelog`）：
 
 ```bash
 # 在目标架构（或装有对应交叉 Go 工具链）的构建环境中：
@@ -572,6 +572,7 @@ dpkg-buildpackage -S -us -uc
 - `0.1.5-12` 完善消息滚动交互：用户上翻阅读历史期间流式输出/新消息到达时，回到底部箭头显示脉冲“新内容”提示点且不强行抢滚动；统一自动跟随与按钮显示阈值，回到阈值内自动清除提示；支持焦点不在输入框时按 `End` / `Ctrl+End` 快速回到底部，补充键盘焦点样式与移动端 44px 触控尺寸。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-12 均需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-13` 完善模型配置交互：拉取模型后显示可筛选的搜索选择列表（支持关键字过滤、点击选择、Enter 选择首项、Esc/点击外部收起、重新拉取与按钮展开/收起），模型输入/卡片/参数实时联动并在修改地址、API 格式或 Key 后重置旧模型列表；新增模型配置复制、远程接口“未填 Key”卡片提醒、编辑连接参数后清除过期测试结果、服务商切换清空 Key 的提示（含自定义接口）；设置弹窗新增“有未保存的修改”提示，点击取消/关闭/遮罩或按 Esc 时弹窗确认是否放弃修改，保存成功后正常关闭。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-13 均需在平台重新编译 `.deb` 后更新二进制。
 - `0.1.5-14` 新增 U 盘 `.desktop` 桌面启动器：`build.sh` 生成便携 `dist/usb-ai-agent.desktop`（通过 `%k` 定位自身目录，自动调用同目录的 `usb-ai-agent.sh` 或 `launch.sh`，适配任意 U 盘挂载路径），目录版内置同名启动器，单文件版与 `launch.sh` 均支持 `--install-desktop` 生成/重写并尝试标记信任（单文件版首次运行缺少启动器时自动补全）；聊天交互补充助手回复复制与带确认的“重新生成”、按会话隔离的输入框草稿及附件恢复、侧边栏历史会话标题搜索。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-14 均需在平台重新编译 `.deb` 后更新二进制。
+- `0.1.5-15` 修复桌面窗口界面缩放问题：在 Xft/GTK 字体 DPI 非 96（如 Xft.dpi=120/144）的系统上，WebKitGTK 会把 CSS 字号额外按 DPI 放大（实测 16px 变成 24px），与页面缩放叠加后导致文字过大、与布局错位；现启动时记录原始 DPI 比例作为界面缩放回退值并统一把 `gtk-xft-dpi` 归一为 96，页面缩放统一承担整体缩放，同时监听运行时 DPI 变化；窗口最大化/全屏时缩放刷新不再强行改变窗口尺寸。另将流式自动跟随与“回到底部”改为即时滚动，避免 CSS smooth 动画在连续输出时产生滚动滞后。`prebuilt/` 仍为 0.1.5-8 平台产物，0.1.5-9～0.1.5-15 均需在平台重新编译 `.deb` 后更新二进制。
 - `debian/source/options` 将 `prebuilt/`、`.git/`、`dist/`、`bin/` 排除在 Debian 源码包之外，打包平台始终从源码编译，源码包保持约 300KB。
 - 安装布局：
   - `/usr/lib/usb-ai-agent/bin/usb-ai-agent-linux-<arch>`：静态 Go 二进制；
@@ -602,7 +603,7 @@ dpkg-buildpackage -S -us -uc
 | `app/typelibs/` | 随包携带的 WebKit2 GI typelib：4.1（`WebKit2-4.1`、`WebKit2WebExtension-4.1`、`JavaScriptCore-4.1`、`Soup-3.0`）与 4.0（`WebKit2-4.0`、`WebKit2WebExtension-4.0`、`JavaScriptCore-4.0`、`Soup-2.4`、`SoupGNOME-2.4`） |
 | `packaging/selfextract.sh.in` | 单文件自解压启动器模板 |
 | `prebuilt/` | 五架构静态二进制及 `SHA256SUMS` / 说明（amd64/arm64/loong64/sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb` 提取）；`./build.sh` 默认直接打包它们，不进入 Debian 源码包 |
-| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-14` |
+| `debian/` | Debian/Ubuntu/麒麟打包目录（control、rules、changelog、source/options、desktop、man 等）；当前版本 `0.1.5-15` |
 | `packaging/gen_web_assets.py` / `web_assets.go` | 由 `web/` 生成 Go 1.13 兼容的内嵌前端资源（修改前端后需重新运行生成脚本） |
 | `build.sh` | 收集/编译五架构静态二进制（默认 `prebuilt/`，`REBUILD_FROM_SOURCE=1` 可从源码重编）、tar.gz 与单文件版打包 |
 | `dev/mockllm.py` | 本地 Mock 模型服务（自测/演示） |

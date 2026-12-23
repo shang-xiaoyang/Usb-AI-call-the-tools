@@ -336,7 +336,7 @@ func TestWebAssetsIncludeScrollBottomButton(t *testing.T) {
 		want []string
 	}{
 		{"/", []string{`id="scrollBottomBtn"`, `class="messages-shell"`, "回到底部"}},
-		{"/app.js", []string{"updateScrollBottomBtn", "jumpToBottom", "scrollBottomBtn", "scrollHeight", "hasNewContent", "SCROLL_BOTTOM_THRESHOLD", "End / Ctrl+End"}},
+		{"/app.js", []string{"updateScrollBottomBtn", "jumpToBottom", "scrollBottomBtn", "scrollHeight", "hasNewContent", "SCROLL_BOTTOM_THRESHOLD", "setScrollTopInstant", "End / Ctrl+End"}},
 		{"/style.css", []string{".messages-shell", ".scroll-bottom-btn", ".scroll-bottom-btn.has-new"}},
 	}
 	for _, c := range checks {
@@ -465,6 +465,25 @@ func TestUSBPackagingIncludesDesktopLauncher(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q", c.file, want)
 			}
+		}
+	}
+}
+
+func TestDesktopWindowNormalizesWebKitFontDPI(t *testing.T) {
+	data, err := ioutil.ReadFile("desktop_app.py")
+	if err != nil {
+		t.Fatalf("ReadFile desktop_app.py: %v", err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		"SYSTEM_FONT_DPI_SCALE",
+		"def neutralize_font_dpi",
+		`st.set_property("gtk-xft-dpi", 96 * 1024)`,
+		"neutralize_font_dpi(Gdk)",
+		"Gdk.WindowState.MAXIMIZED",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("desktop_app.py missing %q", want)
 		}
 	}
 }

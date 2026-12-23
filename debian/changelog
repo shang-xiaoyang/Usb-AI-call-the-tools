@@ -1,3 +1,15 @@
+usb-ai-agent (0.1.5-15) unstable; urgency=medium
+
+  * Fix desktop UI scaling double font magnification on systems with non-96
+    Xft/GTK font DPI (e.g. Xft.dpi=120/144): record the original DPI ratio as
+    a layout-scale fallback and normalize gtk-xft-dpi to 96 so WebKitGTK no
+    longer enlarges CSS font sizes a second time relative to the layout; skip
+    manual window resize while maximized or fullscreen when scale changes.
+  * Make streaming auto-follow and back-to-bottom jumps use instant scrolling
+    even with CSS smooth scrolling, avoiding scroll lag during rapid output.
+
+ -- Shang Xiaoyang <shangxiaoyang@kylinos.cn>  Wed, 23 Dec 2026 11:20:00 +0800
+
 usb-ai-agent (0.1.5-14) unstable; urgency=medium
 
   * Add U-disk .desktop launcher support: build generates a portable

@@ -693,17 +693,21 @@
     btn.setAttribute('aria-label', label);
   }
 
+  function setScrollTopInstant(el, top) {
+    const prev = el.style.scrollBehavior;
+    try {
+      el.style.scrollBehavior = 'auto';
+      el.scrollTop = top;
+    } finally {
+      el.style.scrollBehavior = prev;
+    }
+  }
+
   function jumpToBottom() {
     const el = $('messages');
     if (!el) return;
     state.hasNewContent = false;
-    const prev = el.style.scrollBehavior;
-    try {
-      el.style.scrollBehavior = 'auto';
-      el.scrollTop = el.scrollHeight;
-    } finally {
-      el.style.scrollBehavior = prev;
-    }
+    setScrollTopInstant(el, el.scrollHeight);
     updateScrollBottomBtn();
   }
 
@@ -713,7 +717,8 @@
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const near = distance <= SCROLL_BOTTOM_THRESHOLD;
     if (force || near) {
-      el.scrollTop = el.scrollHeight;
+      // 自动跟随流式输出时避免 CSS smooth 动画累积造成滚动滞后
+      setScrollTopInstant(el, el.scrollHeight);
       state.hasNewContent = false;
     } else if (el.scrollHeight > el.clientHeight + 80) {
       // 用户正在上翻阅读历史，新内容到达时不抢滚动位置，只在箭头上提示
