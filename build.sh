@@ -9,7 +9,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 
 GO_BIN="${GO:-go}"
 VERSION="$(cat VERSION 2>/dev/null || echo 0.1.5)"
-PAYLOAD_TAG="${PAYLOAD_TAG:-${VERSION}-5arch-window6}"
+PAYLOAD_TAG="${PAYLOAD_TAG:-${VERSION}-5arch-window7}"
 OUT="dist/usb-ai-agent"
 PREBUILT_DIR="${PREBUILT_DIR:-prebuilt}"
 REBUILD_FROM_SOURCE="${REBUILD_FROM_SOURCE:-0}"

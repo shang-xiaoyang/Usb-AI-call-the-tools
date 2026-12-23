@@ -531,7 +531,7 @@ dist/
 └─ usb-ai-agent-<VERSION>-linux.tar.gz  # 目录版压缩包（约 13MB）
 ```
 
-单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window6`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（amd64 / arm64 / loong64 / sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb`）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
+单文件版由 `packaging/selfextract.sh.in` 模板生成：脚本末尾追加 `__PAYLOAD_BELOW__` 标记和 `tar -czf` 压缩 payload；首次运行按行号定位标记并用 `tail | tar -xzf -` 解压到 `.usb-ai-agent/`。隐藏目录内的 `.version` 记录 payload 标记（当前为 `0.1.5-5arch-window7`），旧版解压目录即使主版本号相同也会自动重新解压，补齐最新二进制与脚本。`bin/`、`dist/` 已在 `.gitignore` 中排除，`prebuilt/` 中的五架构预编译二进制随仓库提交（amd64 / arm64 / loong64 / sw64 来自平台 0.1.5-8 `.deb`，mips64el 暂为平台 0.1.5-7 `.deb`）；克隆后运行 `./build.sh`（无需安装 Go）即可重新生成单文件版。
 
 ### 本地 Mock 模型
 
